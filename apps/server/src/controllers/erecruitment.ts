@@ -7,6 +7,7 @@ import {
 	approveRecruitmentApplication,
 	backfillApprovedAgentProfiles,
 	createRecruitmentLink,
+	createRecruitmentUploadSession,
 	listRecruitmentApplications,
 	listRecruitmentLinks,
 	rejectRecruitmentApplication,
@@ -24,13 +25,23 @@ import {
 } from "../utils/trpc";
 import { hasAdminAccess } from "../utils/user-roles";
 
+const docCategoryZod = z.enum(["icFront", "icBack", "registrationFeeReceipt"]);
+
 const uploadDocumentInput = z.object({
 	token: z.string().min(1),
-	category: z.enum(["icFront", "icBack", "registrationFeeReceipt"]),
+	category: docCategoryZod,
 	fileName: z.string().min(1).max(255),
 	fileType: z.string(),
 	fileSize: z.number().max(10 * 1024 * 1024),
 	base64Data: z.string(),
+});
+
+const uploadSessionInput = z.object({
+	token: z.string().min(1),
+	category: docCategoryZod,
+	fileName: z.string().min(1).max(255),
+	fileType: z.string().min(1),
+	fileSize: z.number().int().positive().max(10 * 1024 * 1024),
 });
 
 export const erecruitmentRouter = router({
@@ -52,6 +63,19 @@ export const erecruitmentRouter = router({
 				reason: link.reason,
 				expiresAt: link.expiresAt.toISOString(),
 			};
+		}),
+
+	createUploadSession: publicProcedure
+		.input(uploadSessionInput)
+		.mutation(async ({ input }) => {
+			try {
+				return await createRecruitmentUploadSession(input);
+			} catch (e) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: e instanceof Error ? e.message : "Upload session failed",
+				});
+			}
 		}),
 
 	uploadDocument: publicProcedure

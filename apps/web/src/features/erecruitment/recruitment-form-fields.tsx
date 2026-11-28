@@ -35,6 +35,9 @@ type RecruitmentFormFieldsProps = {
 	acceptedNda: boolean;
 	onAcceptedNdaChange: (value: boolean) => void;
 	layout?: "page" | "modal";
+	/** Which document slot is currently uploading (join form / dialog). */
+	uploadingDoc?: RecruitmentDocKey | null;
+	uploadErrors?: Partial<Record<RecruitmentDocKey, string>>;
 	children?: React.ReactNode;
 };
 
@@ -48,6 +51,8 @@ export function RecruitmentFormFields({
 	acceptedNda,
 	onAcceptedNdaChange,
 	layout = "page",
+	uploadingDoc = null,
+	uploadErrors,
 	children,
 }: RecruitmentFormFieldsProps) {
 	const isModal = layout === "modal";
@@ -220,17 +225,36 @@ export function RecruitmentFormFields({
 				>
 					<UploadField
 						label="IC front *"
-						uploaded={documents.icFront?.fileName}
+						uploaded={
+							documents.icFront?.storagePath || documents.icFront?.dataUrl
+								? documents.icFront.fileName
+								: undefined
+						}
+						uploading={uploadingDoc === "icFront"}
+						error={uploadErrors?.icFront}
 						onFile={(f) => onDocumentSelect("icFront", f)}
 					/>
 					<UploadField
 						label="IC back *"
-						uploaded={documents.icBack?.fileName}
+						uploaded={
+							documents.icBack?.storagePath || documents.icBack?.dataUrl
+								? documents.icBack.fileName
+								: undefined
+						}
+						uploading={uploadingDoc === "icBack"}
+						error={uploadErrors?.icBack}
 						onFile={(f) => onDocumentSelect("icBack", f)}
 					/>
 					<UploadField
 						label="Registration fee receipt *"
-						uploaded={documents.registrationFeeReceipt?.fileName}
+						uploaded={
+							documents.registrationFeeReceipt?.storagePath ||
+							documents.registrationFeeReceipt?.dataUrl
+								? documents.registrationFeeReceipt.fileName
+								: undefined
+						}
+						uploading={uploadingDoc === "registrationFeeReceipt"}
+						error={uploadErrors?.registrationFeeReceipt}
 						onFile={(f) => onDocumentSelect("registrationFeeReceipt", f)}
 					/>
 				</CardContent>
@@ -321,10 +345,14 @@ function Field({
 function UploadField({
 	label,
 	uploaded,
+	uploading,
+	error,
 	onFile,
 }: {
 	label: string;
 	uploaded?: string;
+	uploading?: boolean;
+	error?: string;
 	onFile: (file: File | null) => void;
 }) {
 	return (
@@ -333,10 +361,28 @@ function UploadField({
 			<Input
 				type="file"
 				accept="image/*,.pdf"
-				onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+				disabled={uploading}
+				onChange={(e) => {
+					onFile(e.target.files?.[0] ?? null);
+					// Allow re-selecting the same file after a failed upload
+					e.target.value = "";
+				}}
 			/>
-			{uploaded ? (
-				<p className="text-muted-foreground text-xs">Uploaded: {uploaded}</p>
+			{uploading ? (
+				<p className="text-primary text-xs">Uploading… please wait</p>
+			) : null}
+			{!uploading && uploaded ? (
+				<p className="font-medium text-emerald-600 text-xs dark:text-emerald-400">
+					Uploaded: {uploaded}
+				</p>
+			) : null}
+			{!uploading && error ? (
+				<p className="text-destructive text-xs">{error}</p>
+			) : null}
+			{!uploading && !uploaded && !error ? (
+				<p className="text-muted-foreground text-xs">
+					Select a file, then wait for “Uploaded” before submit
+				</p>
 			) : null}
 		</div>
 	);

@@ -338,6 +338,48 @@ export async function createRecruitmentLink(opts: {
 	return link;
 }
 
+const RECRUITMENT_MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+function sanitizeRecruitmentFileName(name: string): string {
+	return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180);
+}
+
+/** Public join form: signed URL so mobile uploads bypass API body limits. */
+export async function createRecruitmentUploadSession(opts: {
+	token: string;
+	category: "icFront" | "icBack" | "registrationFeeReceipt";
+	fileName: string;
+	fileType: string;
+	fileSize: number;
+}) {
+	const link = await resolveRecruitmentLink(opts.token);
+	if (!link || link.expired) {
+		throw new Error("This recruitment link is invalid or has expired");
+	}
+	if (opts.fileSize > RECRUITMENT_MAX_FILE_BYTES) {
+		throw new Error("File must be under 10MB");
+	}
+	if (!supabaseAdmin) {
+		throw new Error("Storage not configured");
+	}
+
+	const storagePath = `erecruitment/${opts.token}/${opts.category}/${Date.now()}-${sanitizeRecruitmentFileName(opts.fileName)}`;
+	const { data, error } = await supabaseAdmin.storage
+		.from(RECRUITMENT_DOCS_BUCKET)
+		.createSignedUploadUrl(storagePath);
+
+	if (error || !data?.signedUrl) {
+		throw new Error(error?.message ?? "Failed to create upload URL");
+	}
+
+	return {
+		signedUrl: data.signedUrl,
+		token: data.token,
+		storagePath,
+		maxFileBytes: RECRUITMENT_MAX_FILE_BYTES,
+	};
+}
+
 export async function uploadRecruitmentDocument(opts: {
 	token: string;
 	category: "icFront" | "icBack" | "registrationFeeReceipt";
@@ -351,13 +393,13 @@ export async function uploadRecruitmentDocument(opts: {
 		throw new Error("This recruitment link is invalid or has expired");
 	}
 
-	if (opts.fileSize > 10 * 1024 * 1024) {
+	if (opts.fileSize > RECRUITMENT_MAX_FILE_BYTES) {
 		throw new Error("File must be under 10MB");
 	}
 
 	const base64 = opts.base64Data.replace(/^data:[^;]+;base64,/, "");
 	const fileBuffer = Buffer.from(base64, "base64");
-	const uniqueFileName = `${Date.now()}-${opts.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+	const uniqueFileName = `${Date.now()}-${sanitizeRecruitmentFileName(opts.fileName)}`;
 	const storagePath = `erecruitment/${opts.token}/${opts.category}/${uniqueFileName}`;
 	const uploadedAt = new Date().toISOString();
 
@@ -420,6 +462,23 @@ export async function submitRecruitmentApplication(
 		throw new Error("This recruitment link is invalid or has expired");
 	}
 
+	const docs = input.documents ?? {};
+	const missingDocs = (
+		[
+			["icFront", "IC front"],
+			["icBack", "IC back"],
+			["registrationFeeReceipt", "registration fee receipt"],
+		] as const
+	).filter(([key]) => {
+		const doc = docs[key];
+		return !doc?.storagePath && !doc?.dataUrl;
+	});
+	if (missingDocs.length > 0) {
+		throw new Error(
+			`Please upload ${missingDocs.map(([, label]) => label).join(", ")}`,
+		);
+	}
+
 	const now = new Date();
 	const [application] = await db
 		.insert(erecruitmentApplications)
@@ -444,7 +503,7 @@ export async function submitRecruitmentApplication(
 			bankAccountNo: input.bankAccountNo?.trim() || null,
 			bankAccountName: input.bankAccountName?.trim() || null,
 			incomeTaxNo: input.incomeTaxNo?.trim() || null,
-			documents: input.documents ?? {},
+			documents: docs,
 			acceptedCompanyPolicy: input.acceptedCompanyPolicy,
 			acceptedNda: input.acceptedNda,
 			updatedAt: now,

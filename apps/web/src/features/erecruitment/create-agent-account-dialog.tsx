@@ -369,6 +369,7 @@ export function CreateAgentAccountDialog({
 						onAcceptedPolicyChange={setAcceptedPolicy}
 						acceptedNda={acceptedNda}
 						onAcceptedNdaChange={setAcceptedNda}
+						uploadingDoc={uploadingDoc}
 					>
 						<Card className="border-border/80 bg-card/50 shadow-sm">
 							<CardHeader className="px-4 py-3">
