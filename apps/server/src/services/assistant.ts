@@ -822,7 +822,8 @@ async function getActiveCasesWithDocCategories(
 		),
 	];
 
-	const rows = await db
+	// Two-step query: avoid array_agg + jsonb groupBy issues seen on production.
+	const cases = await db
 		.select({
 			id: transactions.id,
 			caseNo: transactions.caseNo,
@@ -832,18 +833,8 @@ async function getActiveCasesWithDocCategories(
 			marketType: transactions.marketType,
 			propertyData: transactions.propertyData,
 			updatedAt: transactions.updatedAt,
-			categories: sql<string[]>`coalesce(
-				array_agg(distinct ${transactionDocuments.documentCategory})
-					filter (where ${transactionDocuments.id} is not null),
-				'{}'::text[]
-			)`,
-			docCount: sql<number>`count(${transactionDocuments.id})::int`,
 		})
 		.from(transactions)
-		.leftJoin(
-			transactionDocuments,
-			eq(transactionDocuments.transactionId, transactions.id),
-		)
 		.where(
 			and(
 				visibility,
@@ -853,25 +844,36 @@ async function getActiveCasesWithDocCategories(
 				),
 			),
 		)
-		.groupBy(
-			transactions.id,
-			transactions.caseNo,
-			transactions.projectName,
-			transactions.unitNo,
-			transactions.status,
-			transactions.marketType,
-			transactions.propertyData,
-			transactions.updatedAt,
-		)
 		.orderBy(desc(transactions.updatedAt))
 		.limit(MAX_CASES);
 
-	return rows.map((r) => ({
-		...r,
-		marketType: r.marketType ?? null,
-		categories: Array.isArray(r.categories) ? r.categories.filter(Boolean) : [],
-		docCount: Number(r.docCount) || 0,
-	}));
+	if (cases.length === 0) return [];
+
+	const caseIds = cases.map((c) => c.id);
+	const docRows = await db
+		.select({
+			transactionId: transactionDocuments.transactionId,
+			documentCategory: transactionDocuments.documentCategory,
+		})
+		.from(transactionDocuments)
+		.where(inArray(transactionDocuments.transactionId, caseIds));
+
+	const catsByCase = new Map<string, string[]>();
+	for (const row of docRows) {
+		const list = catsByCase.get(row.transactionId) ?? [];
+		if (!list.includes(row.documentCategory)) list.push(row.documentCategory);
+		catsByCase.set(row.transactionId, list);
+	}
+
+	return cases.map((c) => {
+		const categories = catsByCase.get(c.id) ?? [];
+		return {
+			...c,
+			marketType: c.marketType ?? null,
+			categories,
+			docCount: categories.length,
+		};
+	});
 }
 
 type CaseFileRow = {
