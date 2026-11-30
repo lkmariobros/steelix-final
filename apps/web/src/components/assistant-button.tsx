@@ -25,6 +25,7 @@ import {
 import type { inferRouterOutputs } from "@trpc/server";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { TASK_PRIORITY_CONFIG } from "@/app/admin/leads/_components/lead-constants";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,13 @@ import { trpc } from "@/utils/trpc";
 import type { AppRouter } from "../../../server/src/routers";
 
 type AssistantAnswer = inferRouterOutputs<AppRouter>["assistant"]["ask"];
+type ProposedAction = NonNullable<
+	AssistantAnswer["groups"][number]["items"][number]["proposedAction"]
+>;
+
+function proposedActionKey(action: ProposedAction): string {
+	return `${action.type}:${action.payload.taskId}`;
+}
 type QuickIntent =
 	| "needs_attention"
 	| "today"
@@ -120,7 +128,7 @@ function formatClock(at: Date): string {
 
 function sourceCaption(intent: AssistantAnswer["intent"]): string {
 	if (intent === "needs_attention") {
-		return "Why flagged · suggested next step · open to act yourself.";
+		return "Why · Next · Approve safe actions (overdue tasks).";
 	}
 	if (intent === "leads_by_stage") return "From your CRM leads (personal).";
 	if (
@@ -223,10 +231,18 @@ function IntentNote({ answer }: { answer: AssistantAnswer }) {
 function AnswerBlock({
 	answer,
 	onNavigate,
+	onApprove,
+	approvingKey,
+	doneKeys,
 }: {
 	answer: AssistantAnswer;
 	onNavigate: () => void;
+	onApprove: (action: ProposedAction) => void;
+	approvingKey: string | null;
+	doneKeys: Set<string>;
 }) {
+	const [confirmKey, setConfirmKey] = useState<string | null>(null);
+
 	return (
 		<div className="space-y-3">
 			<div className="rounded-xl rounded-tl-sm border bg-muted/40 px-3 py-2.5 text-sm">
@@ -284,94 +300,163 @@ function AnswerBlock({
 						{!/\(\d+\)$/.test(group.label) ? ` (${group.items.length})` : null}
 					</h4>
 					<ul className="space-y-2">
-						{group.items.map((item) => (
-							<li
-								key={`${item.kind}-${item.id}`}
-								className="flex gap-3 rounded-lg border bg-card p-3"
-							>
-								<div
-									className={cn(
-										"mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md",
-										item.kind === "task" && "bg-primary/10 text-primary",
-										item.kind === "event" &&
-											"bg-violet-100 text-violet-700 dark:bg-violet-900/20 dark:text-violet-400",
-										item.kind === "lead" &&
-											"bg-teal-100 text-teal-700 dark:bg-teal-900/20 dark:text-teal-400",
-										item.kind === "case" &&
-											"bg-amber-100 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300",
-										item.kind === "stat" &&
-											"bg-emerald-100 text-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300",
-										item.kind === "file" &&
-											"bg-sky-100 text-sky-800 dark:bg-sky-900/20 dark:text-sky-300",
-									)}
+						{group.items.map((item) => {
+							const action = item.proposedAction ?? null;
+							const actionKey = action ? proposedActionKey(action) : null;
+							const isDone = actionKey ? doneKeys.has(actionKey) : false;
+							const isConfirming = actionKey !== null && confirmKey === actionKey;
+							const isApproving =
+								actionKey !== null && approvingKey === actionKey;
+
+							return (
+								<li
+									key={`${item.kind}-${item.id}`}
+									className="flex gap-3 rounded-lg border bg-card p-3"
 								>
-									<ItemIcon kind={item.kind} />
-								</div>
-								<div className="min-w-0 flex-1">
-									<div className="flex items-start justify-between gap-2">
-										<p className="line-clamp-2 font-medium text-sm leading-snug">
-											{item.title}
-										</p>
-										{item.priority ? (
-											<span
-												className={cn(
-													"shrink-0 rounded-full px-2 py-0.5 font-medium text-[0.65rem]",
-													PRIORITY_BADGE[item.priority],
-												)}
-											>
-												{TASK_PRIORITY_CONFIG[item.priority].label}
-											</span>
+									<div
+										className={cn(
+											"mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md",
+											item.kind === "task" && "bg-primary/10 text-primary",
+											item.kind === "event" &&
+												"bg-violet-100 text-violet-700 dark:bg-violet-900/20 dark:text-violet-400",
+											item.kind === "lead" &&
+												"bg-teal-100 text-teal-700 dark:bg-teal-900/20 dark:text-teal-400",
+											item.kind === "case" &&
+												"bg-amber-100 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300",
+											item.kind === "stat" &&
+												"bg-emerald-100 text-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300",
+											item.kind === "file" &&
+												"bg-sky-100 text-sky-800 dark:bg-sky-900/20 dark:text-sky-300",
+										)}
+									>
+										<ItemIcon kind={item.kind} />
+									</div>
+									<div className="min-w-0 flex-1">
+										<div className="flex items-start justify-between gap-2">
+											<p className="line-clamp-2 font-medium text-sm leading-snug">
+												{item.title}
+											</p>
+											{item.priority ? (
+												<span
+													className={cn(
+														"shrink-0 rounded-full px-2 py-0.5 font-medium text-[0.65rem]",
+														PRIORITY_BADGE[item.priority],
+													)}
+												>
+													{TASK_PRIORITY_CONFIG[item.priority].label}
+												</span>
+											) : null}
+										</div>
+										{item.subtitle ? (
+											<p className="mt-0.5 line-clamp-1 text-muted-foreground text-xs">
+												{item.subtitle}
+											</p>
 										) : null}
-									</div>
-									{item.subtitle ? (
-										<p className="mt-0.5 line-clamp-1 text-muted-foreground text-xs">
-											{item.subtitle}
-										</p>
-									) : null}
-									{item.why || item.nextStep ? (
-										<div className="mt-2 space-y-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs">
-											{item.why ? (
-												<p className="text-muted-foreground">
-													<span className="font-medium text-foreground">Why: </span>
-													{item.why}
+										{item.why || item.nextStep ? (
+											<div className="mt-2 space-y-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs">
+												{item.why ? (
+													<p className="text-muted-foreground">
+														<span className="font-medium text-foreground">Why: </span>
+														{item.why}
+													</p>
+												) : null}
+												{item.nextStep ? (
+													<p className="text-muted-foreground">
+														<span className="font-medium text-foreground">Next: </span>
+														{item.nextStep}
+													</p>
+												) : null}
+											</div>
+										) : null}
+										{action && isConfirming && !isDone ? (
+											<div className="mt-2 space-y-2 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-2 text-xs">
+												<p className="font-medium text-foreground">
+													{action.confirmSummary}
 												</p>
-											) : null}
-											{item.nextStep ? (
 												<p className="text-muted-foreground">
-													<span className="font-medium text-foreground">Next: </span>
-													{item.nextStep}
+													Only runs after you confirm. Permissions are checked again
+													on the server.
 												</p>
-											) : null}
+												<div className="flex flex-wrap gap-2">
+													<Button
+														type="button"
+														size="sm"
+														className="h-7 px-2 text-xs"
+														disabled={isApproving}
+														onClick={() => onApprove(action)}
+													>
+														{isApproving ? (
+															<>
+																<RiLoader4Line className="size-3.5 animate-spin" />
+																Working…
+															</>
+														) : (
+															"Confirm"
+														)}
+													</Button>
+													<Button
+														type="button"
+														variant="ghost"
+														size="sm"
+														className="h-7 px-2 text-xs"
+														disabled={isApproving}
+														onClick={() => setConfirmKey(null)}
+													>
+														Cancel
+													</Button>
+												</div>
+											</div>
+										) : null}
+										<div className="mt-2 flex items-center justify-between gap-2">
+											<div className="flex min-w-0 items-center gap-1.5 text-xs">
+												<span className="rounded bg-muted px-1.5 py-0.5 text-[0.65rem] text-muted-foreground">
+													{itemKindLabel(item.kind)}
+												</span>
+												<span
+													className={cn(
+														"truncate",
+														isAlertGroup(group.key)
+															? "font-medium text-red-600 dark:text-red-400"
+															: "text-muted-foreground",
+													)}
+												>
+													{item.timeLabel}
+												</span>
+											</div>
+											<div className="flex shrink-0 items-center gap-2">
+												{action && !isDone && !isConfirming ? (
+													<Button
+														type="button"
+														variant="outline"
+														size="sm"
+														className="h-7 gap-1 px-2 text-xs"
+														disabled={approvingKey !== null}
+														onClick={() => setConfirmKey(actionKey)}
+													>
+														<RiCheckboxCircleLine className="size-3.5" />
+														{action.label}
+													</Button>
+												) : null}
+												{isDone ? (
+													<span className="inline-flex items-center gap-1 font-medium text-emerald-700 text-xs dark:text-emerald-400">
+														<RiCheckboxCircleLine className="size-3.5" />
+														Done
+													</span>
+												) : null}
+												<Link
+													href={item.href}
+													onClick={onNavigate}
+													className="inline-flex items-center gap-0.5 font-medium text-primary text-xs hover:underline"
+												>
+													{itemOpenLabel(item.kind)}
+													<RiArrowRightLine className="size-3" />
+												</Link>
+											</div>
 										</div>
-									) : null}
-									<div className="mt-2 flex items-center justify-between gap-2">
-										<div className="flex min-w-0 items-center gap-1.5 text-xs">
-											<span className="rounded bg-muted px-1.5 py-0.5 text-[0.65rem] text-muted-foreground">
-												{itemKindLabel(item.kind)}
-											</span>
-											<span
-												className={cn(
-													"truncate",
-													isAlertGroup(group.key)
-														? "font-medium text-red-600 dark:text-red-400"
-														: "text-muted-foreground",
-												)}
-											>
-												{item.timeLabel}
-											</span>
-										</div>
-										<Link
-											href={item.href}
-											onClick={onNavigate}
-											className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary text-xs hover:underline"
-										>
-											{itemOpenLabel(item.kind)}
-											<RiArrowRightLine className="size-3" />
-										</Link>
 									</div>
-								</div>
-							</li>
-						))}
+								</li>
+							);
+						})}
 					</ul>
 				</section>
 			))}
@@ -383,8 +468,11 @@ export function AssistantButton() {
 	const [open, setOpen] = useState(false);
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [text, setText] = useState("");
+	const [doneKeys, setDoneKeys] = useState<Set<string>>(() => new Set());
+	const [approvingKey, setApprovingKey] = useState<string | null>(null);
 	const nextId = useRef(1);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const utils = trpc.useUtils();
 
 	const { data: status } = trpc.assistant.status.useQuery(undefined, {
 		enabled: open,
@@ -395,6 +483,7 @@ export function AssistantButton() {
 		refetchOnWindowFocus: true,
 	});
 	const askMutation = trpc.assistant.ask.useMutation();
+	const executeMutation = trpc.assistant.execute.useMutation();
 
 	const attentionTotal = digest?.total ?? 0;
 
@@ -410,6 +499,28 @@ export function AssistantButton() {
 			...prev,
 			{ ...message, id, at: new Date() } as ChatMessage,
 		]);
+	};
+
+	const handleApprove = (action: ProposedAction) => {
+		const key = proposedActionKey(action);
+		if (executeMutation.isPending || doneKeys.has(key)) return;
+		setApprovingKey(key);
+		executeMutation.mutate(
+			{ type: action.type, taskId: action.payload.taskId },
+			{
+				onSuccess: (result) => {
+					setDoneKeys((prev) => new Set(prev).add(key));
+					toast.success(result.message);
+					void utils.assistant.attentionDigest.invalidate();
+					void utils.leadTasks.listMyReminders.invalidate();
+					void utils.leadTasks.listMyToday.invalidate();
+				},
+				onError: (error) => {
+					toast.error(error.message || "Could not run that action.");
+				},
+				onSettled: () => setApprovingKey(null),
+			},
+		);
 	};
 
 	const send = (
@@ -550,16 +661,16 @@ export function AssistantButton() {
 											attention
 										</p>
 										<p className="mt-1 text-red-700/80 text-xs dark:text-red-400/80">
-											Tap to see why they are flagged and what to do next.
+											Tap for why, next steps, and Approve on overdue tasks.
 										</p>
 									</button>
 								) : null}
 								<div className="space-y-2 rounded-xl border border-dashed p-4 text-sm">
 									<p className="font-medium">Hi! What would you like to check?</p>
 									<p className="text-muted-foreground text-xs">
-										Tap Attention for why + next steps, or ask about tasks, leads,
-										cases, commission, missing docs, or case files. I only show
-										records you can already see in the portal.
+										Tap Attention for why + next steps. Overdue tasks can be marked
+										done after you Approve. I only show records you can already see
+										in the portal.
 									</p>
 								</div>
 							</div>
@@ -593,6 +704,9 @@ export function AssistantButton() {
 									key={message.id}
 									answer={message.answer}
 									onNavigate={() => setOpen(false)}
+									onApprove={handleApprove}
+									approvingKey={approvingKey}
+									doneKeys={doneKeys}
 								/>
 							);
 						})}

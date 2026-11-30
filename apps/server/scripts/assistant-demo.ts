@@ -231,6 +231,11 @@ async function check(agentId: string) {
 				);
 				if (item.why) console.log(`      why: ${item.why}`);
 				if (item.nextStep) console.log(`      next: ${item.nextStep}`);
+				if (item.proposedAction) {
+					console.log(
+						`      action: ${item.proposedAction.type} · ${item.proposedAction.label}`,
+					);
+				}
 			}
 		}
 	}

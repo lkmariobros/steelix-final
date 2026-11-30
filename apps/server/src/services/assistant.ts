@@ -109,7 +109,7 @@ const CLOSED_LEAD_STAGES = new Set<PipelineStage>([
 ]);
 
 export const SUPPORTED_HINT =
-	"I can help with Attention (why + what next), Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
+	"I can help with Attention (why + what next, and Approve to mark overdue tasks done), Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
 
 export interface AttentionDigest {
 	total: number;
@@ -119,6 +119,14 @@ export interface AttentionDigest {
 	missingDocs: number;
 	generatedAt: string;
 }
+
+/** Phase 7: action the agent can Approve (server re-checks permissions). */
+export type AssistantProposedAction = {
+	type: "complete_lead_task";
+	label: string;
+	confirmSummary: string;
+	payload: { taskId: string };
+};
 
 export interface AssistantItem {
 	kind: "task" | "event" | "lead" | "case" | "stat" | "file";
@@ -133,6 +141,8 @@ export interface AssistantItem {
 	why?: string | null;
 	/** Phase 6: suggested next action (Attention only; human still acts). */
 	nextStep?: string | null;
+	/** Phase 7: optional guarded action (Approve required). */
+	proposedAction?: AssistantProposedAction | null;
 }
 
 const DOC_CATEGORY_LABELS: Record<string, string> = {
@@ -1171,7 +1181,13 @@ async function buildNeedsAttentionAnswer(
 			items: overdueTasks.slice(0, MAX_ITEMS_PER_GROUP).map((task) => {
 				const item = taskToItem(now, task, true);
 				const suggestion = suggestForOverdueTask(now, task);
-				return { ...item, ...suggestion };
+				const proposedAction: AssistantProposedAction = {
+					type: "complete_lead_task",
+					label: "Mark done",
+					confirmSummary: `Mark “${task.title}” as done?`,
+					payload: { taskId: task.id },
+				};
+				return { ...item, ...suggestion, proposedAction };
 			}),
 		});
 	}
