@@ -241,6 +241,7 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 		agentNetCommission?: number;
 		agentSharePercent?: number;
 		companyShare?: number;
+		coBrokerShare?: number;
 		leadershipBonus?: {
 			uplineId?: string | null;
 			uplineTier?: string | null;
