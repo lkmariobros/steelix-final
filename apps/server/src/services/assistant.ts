@@ -109,7 +109,7 @@ const CLOSED_LEAD_STAGES = new Set<PipelineStage>([
 ]);
 
 export const SUPPORTED_HINT =
-	"I can help with Attention, Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
+	"I can help with Attention (why + what next), Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
 
 export interface AttentionDigest {
 	total: number;
@@ -129,6 +129,10 @@ export interface AssistantItem {
 	at: string;
 	timeLabel: string;
 	href: string;
+	/** Phase 6: why this item is flagged (Attention only). */
+	why?: string | null;
+	/** Phase 6: suggested next action (Attention only; human still acts). */
+	nextStep?: string | null;
 }
 
 const DOC_CATEGORY_LABELS: Record<string, string> = {
@@ -1059,6 +1063,97 @@ export async function getAttentionDigest(
 	};
 }
 
+const TASK_TYPE_NEXT: Record<LeadTask["taskType"], string> = {
+	call: "Call the lead today, then mark the task done or reschedule.",
+	email: "Send the follow-up email, then complete or reschedule the task.",
+	follow_up: "Follow up with the lead today, then complete or reschedule the task.",
+	meeting: "Confirm or complete the meeting, then mark the task done.",
+	other: "Finish this task or reschedule it on the lead.",
+};
+
+function suggestForOverdueTask(now: Date, task: LeadTask): {
+	why: string;
+	nextStep: string;
+} {
+	const daysLate = Math.max(1, Math.abs(malaysiaDayDiff(now, task.dueDate)));
+	const typeLabel = TASK_TYPE_LABELS[task.taskType] ?? "Task";
+	const priorityNote =
+		task.priority === "urgent" || task.priority === "high"
+			? ` Marked ${task.priority}.`
+			: "";
+	return {
+		why: `${typeLabel} is ${daysLate} day${daysLate === 1 ? "" : "s"} past due.${priorityNote}`,
+		nextStep: TASK_TYPE_NEXT[task.taskType],
+	};
+}
+
+function suggestForStaleLead(
+	now: Date,
+	lead: LeadRow,
+): { why: string; nextStep: string } {
+	const stage = normalisePipelineStage(lead.stage);
+	const days = Math.abs(malaysiaDayDiff(now, lead.updatedAt));
+	const stageLabel = PIPELINE_STAGE_LABELS[stage] ?? stage;
+	const nextByStage: Partial<Record<PipelineStage, string>> = {
+		new_lead: "Call or WhatsApp to qualify interest, then log the contact.",
+		first_follow_up: "Send a short follow-up and set the next contact date.",
+		second_follow_up: "Re-engage with a clear offer or viewing option.",
+		third_follow_up: "Try a different angle (price, unit, timing) or recycle later.",
+		fourth_follow_up: "Decide: one last push, recycle, or move to reject.",
+		potential_lead: "Push toward booking — share options and ask for a decision date.",
+		appointment_made: "Confirm the appointment and send a reminder with location/time.",
+		need_consider: "Re-engage with key selling points and answer open questions.",
+	};
+	return {
+		why: `No CRM update for ${days} days while still in “${stageLabel}”.`,
+		nextStep:
+			nextByStage[stage] ??
+			"Open the lead, contact the prospect, and update the stage or next contact.",
+	};
+}
+
+function suggestForStaleCase(
+	now: Date,
+	row: CaseRow,
+): { why: string; nextStep: string } {
+	const days = Math.abs(malaysiaDayDiff(now, row.updatedAt));
+	const status = normalizeTransactionStatus(row.status);
+	const statusLabel = formatTransactionStatusLabel(row.status);
+	const nextByStatus: Partial<Record<CanonicalTransactionStatus, string>> = {
+		draft: "Finish the remaining sales-entry steps and submit for review.",
+		pending: "Check what is blocking review and chase any missing info.",
+		verified: "Confirm next conversion steps or ask admin if anything is stuck.",
+	};
+	const canonical =
+		typeof status === "string" && status in nextByStatus
+			? (status as CanonicalTransactionStatus)
+			: null;
+	return {
+		why: `Pending case has had no update for ${days} days (status: ${statusLabel}).`,
+		nextStep:
+			(canonical ? nextByStatus[canonical] : undefined) ??
+			"Open the case, check blockers, and update status or notes.",
+	};
+}
+
+function suggestForMissingDocs(
+	reasons: string[],
+	marketType: string | null | undefined,
+): { why: string; nextStep: string } {
+	const why = reasons.join("; ") || "Required documents are incomplete.";
+	if (marketType === "primary") {
+		return {
+			why,
+			nextStep: "Upload purchaser IC / Passport on the case, then re-check submit readiness.",
+		};
+	}
+	return {
+		why,
+		nextStep:
+			"Upload at least one supporting document on the case, then re-check submit readiness.",
+	};
+}
+
 async function buildNeedsAttentionAnswer(
 	agentId: string,
 	intentResult: IntentResult,
@@ -1073,9 +1168,11 @@ async function buildNeedsAttentionAnswer(
 		groups.push({
 			key: "overdue",
 			label: `Overdue tasks (${overdueTasks.length})`,
-			items: overdueTasks
-				.slice(0, MAX_ITEMS_PER_GROUP)
-				.map((task) => taskToItem(now, task, true)),
+			items: overdueTasks.slice(0, MAX_ITEMS_PER_GROUP).map((task) => {
+				const item = taskToItem(now, task, true);
+				const suggestion = suggestForOverdueTask(now, task);
+				return { ...item, ...suggestion };
+			}),
 		});
 	}
 
@@ -1086,9 +1183,11 @@ async function buildNeedsAttentionAnswer(
 			items: staleLeads.slice(0, MAX_ITEMS_PER_GROUP).map((lead) => {
 				const item = leadToItem(lead);
 				const days = Math.abs(malaysiaDayDiff(now, lead.updatedAt));
+				const suggestion = suggestForStaleLead(now, lead);
 				return {
 					...item,
 					timeLabel: `No update ${days}d · ${item.timeLabel}`,
+					...suggestion,
 				};
 			}),
 		});
@@ -1101,9 +1200,11 @@ async function buildNeedsAttentionAnswer(
 			items: staleCases.slice(0, MAX_ITEMS_PER_GROUP).map((row) => {
 				const item = caseToItem(row);
 				const days = Math.abs(malaysiaDayDiff(now, row.updatedAt));
+				const suggestion = suggestForStaleCase(now, row);
 				return {
 					...item,
 					timeLabel: `No update ${days}d · ${item.timeLabel}`,
+					...suggestion,
 				};
 			}),
 		});
@@ -1120,6 +1221,7 @@ async function buildNeedsAttentionAnswer(
 						: c.marketType === "secondary"
 							? "Secondary"
 							: null;
+				const suggestion = suggestForMissingDocs(reasons, c.marketType);
 				return {
 					kind: "case" as const,
 					id: c.id,
@@ -1136,6 +1238,7 @@ async function buildNeedsAttentionAnswer(
 					at: c.updatedAt.toISOString(),
 					timeLabel: reasons[0] ?? "Missing documents",
 					href: `/dashboard/transactions/${encodeURIComponent(c.id)}`,
+					...suggestion,
 				};
 			}),
 		});
@@ -1155,13 +1258,26 @@ async function buildNeedsAttentionAnswer(
 		parts.push(plural(missingDocs.length, "case missing documents"));
 	}
 
+	const topNext = groups
+		.flatMap((g) => g.items)
+		.map((item) => item.nextStep)
+		.filter((step): step is string => Boolean(step))
+		.slice(0, 2);
+
+	const summaryBase =
+		totalCount === 0
+			? "Nothing needs attention right now — no overdue tasks, stale leads, stalled cases, or missing documents."
+			: `Needs attention: ${parts.join(" · ")}.`;
+
+	const summary =
+		totalCount === 0 || topNext.length === 0
+			? summaryBase
+			: `${summaryBase} Suggested next: ${topNext.join(" · ")}`;
+
 	return {
 		...intentResult,
 		generatedAt: now.toISOString(),
-		summary:
-			totalCount === 0
-				? "Nothing needs attention right now — no overdue tasks, stale leads, stalled cases, or missing documents."
-				: `Needs attention: ${parts.join(" · ")}.`,
+		summary,
 		groups,
 		totalCount,
 		overdueCount: overdueTasks.length,

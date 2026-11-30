@@ -120,7 +120,7 @@ function formatClock(at: Date): string {
 
 function sourceCaption(intent: AssistantAnswer["intent"]): string {
 	if (intent === "needs_attention") {
-		return "Overdue tasks · stale leads · stalled cases · missing docs.";
+		return "Why flagged · suggested next step · open to act yourself.";
 	}
 	if (intent === "leads_by_stage") return "From your CRM leads (personal).";
 	if (
@@ -328,6 +328,22 @@ function AnswerBlock({
 											{item.subtitle}
 										</p>
 									) : null}
+									{item.why || item.nextStep ? (
+										<div className="mt-2 space-y-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs">
+											{item.why ? (
+												<p className="text-muted-foreground">
+													<span className="font-medium text-foreground">Why: </span>
+													{item.why}
+												</p>
+											) : null}
+											{item.nextStep ? (
+												<p className="text-muted-foreground">
+													<span className="font-medium text-foreground">Next: </span>
+													{item.nextStep}
+												</p>
+											) : null}
+										</div>
+									) : null}
 									<div className="mt-2 flex items-center justify-between gap-2">
 										<div className="flex min-w-0 items-center gap-1.5 text-xs">
 											<span className="rounded bg-muted px-1.5 py-0.5 text-[0.65rem] text-muted-foreground">
@@ -534,17 +550,16 @@ export function AssistantButton() {
 											attention
 										</p>
 										<p className="mt-1 text-red-700/80 text-xs dark:text-red-400/80">
-											Tap to review overdue tasks, stale leads, stalled cases, and
-											missing documents.
+											Tap to see why they are flagged and what to do next.
 										</p>
 									</button>
 								) : null}
 								<div className="space-y-2 rounded-xl border border-dashed p-4 text-sm">
 									<p className="font-medium">Hi! What would you like to check?</p>
 									<p className="text-muted-foreground text-xs">
-										Tap Attention for alerts, or ask about tasks, leads, cases,
-										commission, missing docs, or case files. I only show records
-										you can already see in the portal.
+										Tap Attention for why + next steps, or ask about tasks, leads,
+										cases, commission, missing docs, or case files. I only show
+										records you can already see in the portal.
 									</p>
 								</div>
 							</div>

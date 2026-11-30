@@ -229,6 +229,8 @@ async function check(agentId: string) {
 				console.log(
 					`    - [${item.kind}] ${item.title} · ${item.timeLabel}${item.priority ? ` · ${item.priority}` : ""}`,
 				);
+				if (item.why) console.log(`      why: ${item.why}`);
+				if (item.nextStep) console.log(`      next: ${item.nextStep}`);
 			}
 		}
 	}
