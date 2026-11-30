@@ -12,6 +12,7 @@ export const ASSISTANT_INTENTS = [
 	"commission_summary",
 	"missing_documents",
 	"case_files",
+	"needs_attention",
 	"unsupported",
 ] as const;
 
@@ -56,11 +57,18 @@ const JEV_CRITERIA: Record<AssistantIntent, string> = {
 		"Cases or projects missing required documents, incomplete uploads, need IC/passport, or documents not uploaded yet",
 	case_files:
 		"List or browse uploaded case documents/files across projects (what files are attached to my cases)",
+	needs_attention:
+		"What needs attention now — alerts, problems, stalled work, overdue follow-ups, things I should check or fix today across tasks, leads, cases, and documents",
 	unsupported:
-		"Anything else: writing messages, general chat, or topics outside tasks, calendar, leads, cases, commission, and case documents",
+		"Anything else: writing messages, general chat, or topics outside tasks, calendar, leads, cases, commission, documents, and attention alerts",
 };
 
 const KEYWORD_RULES: Array<{ intent: AnsweredIntent; pattern: RegExp }> = [
+	{
+		intent: "needs_attention",
+		pattern:
+			/\b(needs? attention|what.*(wrong|stuck|problem|alert|issue)|any (alerts?|problems?|issues?)|attention|monitor|flagged|stalled|at risk)\b/i,
+	},
 	{
 		intent: "missing_documents",
 		pattern:

@@ -96,8 +96,29 @@ const PENDING_COMMISSION_STATUSES = new Set([
 	"submitted",
 ]);
 
+/** Lead untouched this many Malaysia days → needs attention. */
+export const STALE_LEAD_DAYS = 7;
+/** Pending case untouched this many Malaysia days → needs attention. */
+export const STALE_CASE_DAYS = 7;
+
+/** Closed / out-of-pipeline stages (not flagged as stale). */
+const CLOSED_LEAD_STAGES = new Set<PipelineStage>([
+	"booking_made",
+	"spam_fake_lead",
+	"reject_project",
+]);
+
 export const SUPPORTED_HINT =
-	"I can help with Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
+	"I can help with Attention, Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
+
+export interface AttentionDigest {
+	total: number;
+	overdueTasks: number;
+	staleLeads: number;
+	staleCases: number;
+	missingDocs: number;
+	generatedAt: string;
+}
 
 export interface AssistantItem {
 	kind: "task" | "event" | "lead" | "case" | "stat" | "file";
@@ -982,6 +1003,171 @@ async function buildMissingDocumentsAnswer(
 	};
 }
 
+async function scanAttentionSignals(agentId: string, now: Date) {
+	const todayStart = startOfMalaysiaDay(now);
+	const staleLeadBefore = startOfMalaysiaDay(now, -STALE_LEAD_DAYS);
+	const staleCaseBefore = startOfMalaysiaDay(now, -STALE_CASE_DAYS);
+
+	const [overdueTasks, leads, pendingCases, activeWithDocs] = await Promise.all([
+		getOpenTasksForAgentBefore(agentId, todayStart, {
+			limit: MAX_ITEMS_PER_GROUP * 2,
+		}),
+		getLeadsForAgent(agentId),
+		getCasesForAgent(agentId, PENDING_CASE_STATUSES),
+		getActiveCasesWithDocCategories(agentId),
+	]);
+
+	const staleLeads = leads.filter((lead) => {
+		const stage = normalisePipelineStage(lead.stage);
+		if (CLOSED_LEAD_STAGES.has(stage)) return false;
+		return lead.updatedAt.getTime() < staleLeadBefore.getTime();
+	});
+
+	const staleCases = pendingCases.filter(
+		(c) => c.updatedAt.getTime() < staleCaseBefore.getTime(),
+	);
+
+	const missingDocs = activeWithDocs
+		.map((c) => ({
+			case: c,
+			reasons: missingDocumentReasons(c.marketType, c.categories),
+		}))
+		.filter((x) => x.reasons.length > 0);
+
+	return { overdueTasks, staleLeads, staleCases, missingDocs };
+}
+
+/** Lightweight counts for the Assistant badge (no full item payloads). */
+export async function getAttentionDigest(
+	agentId: string,
+	now = new Date(),
+): Promise<AttentionDigest> {
+	const { overdueTasks, staleLeads, staleCases, missingDocs } =
+		await scanAttentionSignals(agentId, now);
+	const overdueCount = overdueTasks.length;
+	const staleLeadCount = staleLeads.length;
+	const staleCaseCount = staleCases.length;
+	const missingDocCount = missingDocs.length;
+
+	return {
+		total: overdueCount + staleLeadCount + staleCaseCount + missingDocCount,
+		overdueTasks: overdueCount,
+		staleLeads: staleLeadCount,
+		staleCases: staleCaseCount,
+		missingDocs: missingDocCount,
+		generatedAt: now.toISOString(),
+	};
+}
+
+async function buildNeedsAttentionAnswer(
+	agentId: string,
+	intentResult: IntentResult,
+	now: Date,
+): Promise<AssistantAnswer> {
+	const { overdueTasks, staleLeads, staleCases, missingDocs } =
+		await scanAttentionSignals(agentId, now);
+
+	const groups: AssistantGroup[] = [];
+
+	if (overdueTasks.length > 0) {
+		groups.push({
+			key: "overdue",
+			label: `Overdue tasks (${overdueTasks.length})`,
+			items: overdueTasks
+				.slice(0, MAX_ITEMS_PER_GROUP)
+				.map((task) => taskToItem(now, task, true)),
+		});
+	}
+
+	if (staleLeads.length > 0) {
+		groups.push({
+			key: "stale_leads",
+			label: `Stale leads · ${STALE_LEAD_DAYS}+ days (${staleLeads.length})`,
+			items: staleLeads.slice(0, MAX_ITEMS_PER_GROUP).map((lead) => {
+				const item = leadToItem(lead);
+				const days = Math.abs(malaysiaDayDiff(now, lead.updatedAt));
+				return {
+					...item,
+					timeLabel: `No update ${days}d · ${item.timeLabel}`,
+				};
+			}),
+		});
+	}
+
+	if (staleCases.length > 0) {
+		groups.push({
+			key: "stale_cases",
+			label: `Stalled pending cases · ${STALE_CASE_DAYS}+ days (${staleCases.length})`,
+			items: staleCases.slice(0, MAX_ITEMS_PER_GROUP).map((row) => {
+				const item = caseToItem(row);
+				const days = Math.abs(malaysiaDayDiff(now, row.updatedAt));
+				return {
+					...item,
+					timeLabel: `No update ${days}d · ${item.timeLabel}`,
+				};
+			}),
+		});
+	}
+
+	if (missingDocs.length > 0) {
+		groups.push({
+			key: "missing_docs",
+			label: `Missing documents (${missingDocs.length})`,
+			items: missingDocs.slice(0, MAX_ITEMS_PER_GROUP).map(({ case: c, reasons }) => {
+				const market =
+					c.marketType === "primary"
+						? "Primary"
+						: c.marketType === "secondary"
+							? "Secondary"
+							: null;
+				return {
+					kind: "case" as const,
+					id: c.id,
+					title: caseTitleFromParts(c),
+					subtitle: [
+						c.caseNo ? `Case ${c.caseNo}` : null,
+						market,
+						formatTransactionStatusLabel(c.status),
+						reasons.join("; "),
+					]
+						.filter(Boolean)
+						.join(" · "),
+					priority: null,
+					at: c.updatedAt.toISOString(),
+					timeLabel: reasons[0] ?? "Missing documents",
+					href: `/dashboard/transactions/${encodeURIComponent(c.id)}`,
+				};
+			}),
+		});
+	}
+
+	const totalCount =
+		overdueTasks.length +
+		staleLeads.length +
+		staleCases.length +
+		missingDocs.length;
+
+	const parts: string[] = [];
+	if (overdueTasks.length > 0) parts.push(plural(overdueTasks.length, "overdue task"));
+	if (staleLeads.length > 0) parts.push(plural(staleLeads.length, "stale lead"));
+	if (staleCases.length > 0) parts.push(plural(staleCases.length, "stalled case"));
+	if (missingDocs.length > 0) {
+		parts.push(plural(missingDocs.length, "case missing documents"));
+	}
+
+	return {
+		...intentResult,
+		generatedAt: now.toISOString(),
+		summary:
+			totalCount === 0
+				? "Nothing needs attention right now — no overdue tasks, stale leads, stalled cases, or missing documents."
+				: `Needs attention: ${parts.join(" · ")}.`,
+		groups,
+		totalCount,
+		overdueCount: overdueTasks.length,
+	};
+}
+
 async function buildCaseFilesAnswer(
 	agentId: string,
 	intentResult: IntentResult,
@@ -1093,6 +1279,10 @@ export async function buildAssistantAnswer(
 
 	if (intent === "case_files") {
 		return buildCaseFilesAnswer(agentId, intentResult, now);
+	}
+
+	if (intent === "needs_attention") {
+		return buildNeedsAttentionAnswer(agentId, intentResult, now);
 	}
 
 	return {

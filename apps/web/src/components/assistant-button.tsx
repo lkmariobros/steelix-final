@@ -33,6 +33,7 @@ import type { AppRouter } from "../../../server/src/routers";
 
 type AssistantAnswer = inferRouterOutputs<AppRouter>["assistant"]["ask"];
 type QuickIntent =
+	| "needs_attention"
 	| "today"
 	| "upcoming"
 	| "overdue"
@@ -61,6 +62,7 @@ const QUICK_ACTIONS: Array<{
 	label: string;
 	icon: typeof RiTimeLine;
 }> = [
+	{ intent: "needs_attention", label: "Attention", icon: RiAlarmWarningLine },
 	{ intent: "today", label: "Today", icon: RiCalendarCheckLine },
 	{ intent: "upcoming", label: "Next 3 days", icon: RiCalendarEventLine },
 	{ intent: "overdue", label: "Overdue", icon: RiTimeLine },
@@ -75,6 +77,7 @@ const QUICK_ACTIONS: Array<{
 ];
 
 const INTENT_LABELS: Record<AssistantAnswer["intent"], string> = {
+	needs_attention: "Needs attention",
 	today: "Today's work",
 	upcoming: "Next 3 days",
 	overdue: "Overdue tasks",
@@ -116,6 +119,9 @@ function formatClock(at: Date): string {
 }
 
 function sourceCaption(intent: AssistantAnswer["intent"]): string {
+	if (intent === "needs_attention") {
+		return "Overdue tasks · stale leads · stalled cases · missing docs.";
+	}
 	if (intent === "leads_by_stage") return "From your CRM leads (personal).";
 	if (
 		intent === "cases_pending" ||
@@ -131,6 +137,15 @@ function sourceCaption(intent: AssistantAnswer["intent"]): string {
 		return "From case documents (same rules as submit).";
 	}
 	return "From your portal tasks and calendar.";
+}
+
+function isAlertGroup(key: string): boolean {
+	return (
+		key === "overdue" ||
+		key === "stale_leads" ||
+		key === "stale_cases" ||
+		key === "missing_docs"
+	);
 }
 
 function itemKindLabel(kind: AssistantAnswer["groups"][number]["items"][number]["kind"]) {
@@ -229,13 +244,21 @@ function AnswerBlock({
 					<h4
 						className={cn(
 							"flex items-center gap-1.5 font-semibold text-xs uppercase tracking-wide",
-							group.key === "overdue"
+							isAlertGroup(group.key)
 								? "text-red-600 dark:text-red-400"
 								: "text-muted-foreground",
 						)}
 					>
-						{group.key === "overdue" ? (
-							<RiAlarmWarningLine className="size-3.5" />
+						{answer.intent === "needs_attention" || isAlertGroup(group.key) ? (
+							group.key === "missing_docs" ? (
+								<RiFileWarningLine className="size-3.5" />
+							) : group.key === "stale_leads" ? (
+								<RiUserLine className="size-3.5" />
+							) : group.key === "stale_cases" ? (
+								<RiBriefcaseLine className="size-3.5" />
+							) : (
+								<RiAlarmWarningLine className="size-3.5" />
+							)
 						) : DOCS_INTENTS.has(answer.intent) ? (
 							answer.intent === "missing_documents" ? (
 								<RiFileWarningLine className="size-3.5" />
@@ -313,7 +336,7 @@ function AnswerBlock({
 											<span
 												className={cn(
 													"truncate",
-													group.key === "overdue"
+													isAlertGroup(group.key)
 														? "font-medium text-red-600 dark:text-red-400"
 														: "text-muted-foreground",
 												)}
@@ -351,7 +374,13 @@ export function AssistantButton() {
 		enabled: open,
 		staleTime: 60_000,
 	});
+	const { data: digest } = trpc.assistant.attentionDigest.useQuery(undefined, {
+		staleTime: 30_000,
+		refetchOnWindowFocus: true,
+	});
 	const askMutation = trpc.assistant.ask.useMutation();
+
+	const attentionTotal = digest?.total ?? 0;
 
 	useEffect(() => {
 		if (!open) return;
@@ -400,13 +429,23 @@ export function AssistantButton() {
 					variant="ghost"
 					size="sm"
 					className={cn(
-						"gap-2 text-muted-foreground hover:text-foreground",
+						"relative gap-2 text-muted-foreground hover:text-foreground",
 						open && "bg-primary/10 text-primary",
+						attentionTotal > 0 && "text-foreground",
 					)}
-					aria-label="Open assistant"
+					aria-label={
+						attentionTotal > 0
+							? `Open assistant, ${attentionTotal} items need attention`
+							: "Open assistant"
+					}
 				>
 					<RiSparkling2Line className="size-4" />
 					<span className="hidden sm:inline">Assistant</span>
+					{attentionTotal > 0 ? (
+						<span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-red-500 font-semibold text-[0.55rem] text-white">
+							{attentionTotal > 9 ? "9+" : attentionTotal}
+						</span>
+					) : null}
 				</Button>
 			</DialogPrimitive.Trigger>
 			<DialogPrimitive.Portal>
@@ -457,6 +496,7 @@ export function AssistantButton() {
 								<Icon
 									className={cn(
 										"size-4",
+										intent === "needs_attention" && "text-red-500",
 										intent === "urgent" && "text-red-500",
 										intent === "overdue" && "text-amber-500",
 										intent === "leads_by_stage" && "text-teal-600",
@@ -475,13 +515,38 @@ export function AssistantButton() {
 
 					<div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
 						{messages.length === 0 ? (
-							<div className="space-y-2 rounded-xl border border-dashed p-4 text-sm">
-								<p className="font-medium">Hi! What would you like to check?</p>
-								<p className="text-muted-foreground text-xs">
-									Tap a quick button, or ask about tasks, leads, cases, commission,
-									missing docs, or case files. I only show records you can already
-									see in the portal.
-								</p>
+							<div className="space-y-3">
+								{attentionTotal > 0 ? (
+									<button
+										type="button"
+										disabled={askMutation.isPending}
+										onClick={() =>
+											send(
+												{ mode: "button", intent: "needs_attention" },
+												"Attention",
+											)
+										}
+										className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm transition-colors hover:bg-red-100 disabled:opacity-60 dark:border-red-900/40 dark:bg-red-900/10 dark:hover:bg-red-900/20"
+									>
+										<p className="flex items-center gap-1.5 font-medium text-red-700 dark:text-red-400">
+											<RiAlarmWarningLine className="size-4" />
+											{attentionTotal} item{attentionTotal === 1 ? "" : "s"} need
+											attention
+										</p>
+										<p className="mt-1 text-red-700/80 text-xs dark:text-red-400/80">
+											Tap to review overdue tasks, stale leads, stalled cases, and
+											missing documents.
+										</p>
+									</button>
+								) : null}
+								<div className="space-y-2 rounded-xl border border-dashed p-4 text-sm">
+									<p className="font-medium">Hi! What would you like to check?</p>
+									<p className="text-muted-foreground text-xs">
+										Tap Attention for alerts, or ask about tasks, leads, cases,
+										commission, missing docs, or case files. I only show records
+										you can already see in the portal.
+									</p>
+								</div>
 							</div>
 						) : null}
 
@@ -548,7 +613,7 @@ export function AssistantButton() {
 						<div className="flex items-center justify-between gap-2 text-[0.65rem] text-muted-foreground">
 							<span className="inline-flex items-center gap-1">
 								<RiInformationLine className="size-3" />
-								Tasks · cases · commission · docs
+								Alerts · tasks · cases · docs
 								{status ? (
 									<span>· JEV {status.jevAvailable ? "connected" : "offline (keyword mode)"}</span>
 								) : null}

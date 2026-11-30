@@ -17,7 +17,11 @@ import { and, eq, like, sql } from "drizzle-orm";
 import { account, user } from "../src/models/auth";
 import { calendarEvents } from "../src/models/calendar";
 import { prospects } from "../src/models/crm";
-import { buildAssistantAnswer } from "../src/services/assistant";
+import {
+	buildAssistantAnswer,
+	getAttentionDigest,
+} from "../src/services/assistant";
+import { classifyByKeyword } from "../src/services/assistant-intent";
 import { db, pool } from "../src/utils/db";
 import { startOfMalaysiaDay } from "../src/utils/malaysia-time";
 import { hashPassword } from "../src/utils/password";
@@ -150,6 +154,12 @@ async function seed(agentId: string) {
 		leadIds[def.key] = row.id;
 	}
 
+	// Age one lead so Phase 5 "stale leads" has a reliable demo signal.
+	await db
+		.update(prospects)
+		.set({ updatedAt: myTime(-10, 12) })
+		.where(eq(prospects.id, leadIds.buyer!));
+
 	const taskDefs = [
 		{ lead: "buyer", title: "Follow up — Sample buyer", type: "follow_up", priority: "high", due: myTime(-1, 16) },
 		{ lead: "client", title: "Send latest project updates", type: "email", priority: "normal", due: myTime(0, 15) },
@@ -196,7 +206,21 @@ async function seed(agentId: string) {
 }
 
 async function check(agentId: string) {
-	for (const intent of ["today", "upcoming", "overdue", "urgent"] as const) {
+	const digest = await getAttentionDigest(agentId);
+	console.log(
+		`\n▶ attentionDigest: total=${digest.total} overdue=${digest.overdueTasks} staleLeads=${digest.staleLeads} staleCases=${digest.staleCases} missingDocs=${digest.missingDocs}`,
+	);
+
+	const keyword = classifyByKeyword("what needs attention right now?");
+	console.log(`▶ keyword "what needs attention…": ${keyword}`);
+
+	for (const intent of [
+		"needs_attention",
+		"today",
+		"upcoming",
+		"overdue",
+		"urgent",
+	] as const) {
 		const answer = await buildAssistantAnswer(agentId, { intent, source: "button" });
 		console.log(`\n▶ ${intent}: ${answer.summary}`);
 		for (const group of answer.groups) {

@@ -1,10 +1,14 @@
 import { z } from "zod";
-import { buildAssistantAnswer } from "../services/assistant";
+import {
+	buildAssistantAnswer,
+	getAttentionDigest,
+} from "../services/assistant";
 import { classifyQuestion } from "../services/assistant-intent";
 import { isTypeSafeConfigured } from "../services/typesafe";
 import { protectedProcedure, router } from "../utils/trpc";
 
 const buttonIntentSchema = z.enum([
+	"needs_attention",
 	"today",
 	"upcoming",
 	"overdue",
@@ -30,7 +34,7 @@ const askInput = z.discriminatedUnion("mode", [
 ]);
 
 export const assistantRouter = router({
-	/** Read-only: tasks, calendar, leads, cases, commission, and case documents. */
+	/** Read-only: tasks, calendar, leads, cases, commission, documents, and alerts. */
 	ask: protectedProcedure.input(askInput).mutation(async ({ input, ctx }) => {
 		const startedAt = Date.now();
 		const intentResult =
@@ -50,6 +54,11 @@ export const assistantRouter = router({
 		});
 
 		return answer;
+	}),
+
+	/** Badge counts for proactive “needs attention” monitor. */
+	attentionDigest: protectedProcedure.query(async ({ ctx }) => {
+		return getAttentionDigest(ctx.session.user.id);
 	}),
 
 	status: protectedProcedure.query(() => ({
