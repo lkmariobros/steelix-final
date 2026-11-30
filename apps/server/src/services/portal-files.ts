@@ -12,8 +12,8 @@ export const PORTAL_SHARED_OWNER_ALIAS = "__shared__";
 export const PORTAL_FILES_BUCKET =
 	process.env.PORTAL_FILES_BUCKET?.trim() || "portal-files";
 export const PORTAL_FILE_QUOTA_BYTES = 50 * 1024 * 1024 * 1024;
-/** Per-file limit: 2GB (show-unit videos). */
-export const PORTAL_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024 * 1024;
+/** Per-file limit: 5GB (show-unit videos). */
+export const PORTAL_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024 * 1024;
 /** Legacy base64 path only — keep tiny; large payloads hit Vercel/proxy 413. */
 export const PORTAL_BASE64_MAX_BYTES = 512 * 1024;
 export const PORTAL_SIGNED_URL_TTL_SECONDS = 60 * 60;

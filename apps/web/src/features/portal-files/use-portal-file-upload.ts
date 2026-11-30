@@ -28,7 +28,7 @@ function uploadErrorMessage(error: unknown): string {
 	}
 
 	if (/maximum size|exceeds|too large|Payload Too Large|413/i.test(msg)) {
-		return `File too large. Maximum is ${formatPortalMaxSizeLabel()} per file. Also check Supabase Storage global file size limit is ≥ 2GB.`;
+		return `File too large. Maximum is ${formatPortalMaxSizeLabel()} per file. Also check Supabase Storage global/bucket file size limit is ≥ 5GB.`;
 	}
 
 	return msg;

@@ -28,8 +28,8 @@ export function isPreviewableType(fileType: string): boolean {
 }
 
 export const PORTAL_BASE64_MAX_BYTES = 512 * 1024;
-/** Must match server PORTAL_MAX_FILE_SIZE_BYTES (2GB). */
-export const PORTAL_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
+/** Must match server PORTAL_MAX_FILE_SIZE_BYTES (5GB). */
+export const PORTAL_MAX_FILE_BYTES = 5 * 1024 * 1024 * 1024;
 
 const EXT_MIME: Record<string, string> = {
 	pdf: "application/pdf",
@@ -67,7 +67,7 @@ export function folderSegmentsFromRelativePath(relativePath: string): string[] {
 }
 
 export function formatPortalMaxSizeLabel(): string {
-	return "2GB";
+	return "5GB";
 }
 
 /** Prefer browser MIME; fall back to extension (Windows often sends empty type). */

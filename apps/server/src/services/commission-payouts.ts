@@ -186,18 +186,30 @@ function resolveCoAgentShares(tx: TxRow): Array<{
 	return shares;
 }
 
+/**
+ * SST on Approval/Payout share rows.
+ * - Client/landlord: SST = 0 on payout (Net = gross × share); case detail still shows SST.
+ * - Agent (secondary): gross keyed in is already net of SST → do NOT deduct again.
+ * - Agent (primary/new project): Net = Total − SST (always).
+ */
 function applySstToShare(opts: {
 	gross: number;
 	sstPercent: number;
 	sstPayBy: "client" | "landlord" | "agent" | string | undefined;
 	isCompanyShare: boolean;
 	sstBearDeduction: number;
+	/** Secondary rental/subsale: gross already excludes SST when agent pays. */
+	grossAlreadyNetOfSst?: boolean;
 }): { sst: number; net: number } {
 	const payBy = opts.sstPayBy ?? "client";
 	if (opts.isCompanyShare) {
 		return { sst: 0, net: round2(opts.gross) };
 	}
 	if (payBy === "client" || payBy === "landlord") {
+		return { sst: 0, net: round2(opts.gross) };
+	}
+	// Agent bears SST but keyed gross already deducted SST (rental/subsale).
+	if (opts.grossAlreadyNetOfSst) {
 		return { sst: 0, net: round2(opts.gross) };
 	}
 	const sst = round2(opts.gross * (opts.sstPercent / 100));
@@ -341,8 +353,30 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 			? Number(tx.commissionAmount) || grossN || nett
 			: nett;
 		const dealRatePct = isSecondary ? pctN : pctN;
-		const bearTx = Number(prop?.sstBearTransactionAgent ?? 0) || 0;
-		const bearCo = Number(prop?.sstBearCoBrokeAgent ?? 0) || 0;
+
+		// Secondary: tier companyShare must become a Devots row even when co-broke % sums to 100
+		// (e.g. S001001: Agent 50% + Co-agent 50% + companyShare from agent tier → 3 rows).
+		if (isSecondary) {
+			const companyShareAmt = Number(breakdown?.companyShare ?? 0);
+			const hasCompanyRow = shares.some((s) => s.isCompany);
+			if (companyShareAmt > 0.001 && !hasCompanyRow && totalCommissionBase > 0) {
+				const companyPct = round2((companyShareAmt / totalCommissionBase) * 100);
+				const caseShare = shares.find(
+					(s) =>
+						!s.isCompany &&
+						(s.agentId === tx.agentId || s.label === "Transaction agent"),
+				);
+				if (caseShare && caseShare.percent > companyPct) {
+					caseShare.percent = round2(caseShare.percent - companyPct);
+				}
+				shares.push({
+					agentId: null,
+					label: "Devots",
+					percent: companyPct,
+					isCompany: true,
+				});
+			}
+		}
 
 		const shareRows: ShareRow[] = [];
 		for (const share of shares) {
@@ -398,35 +432,52 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 					});
 				}
 			} else {
-				// Subsale/Rental: Total commission × deal rate × tier% already in agentNet;
-				// for exploded rows scale by share of remaining after co-broke.
-				gross = round2(
-					(breakdown?.agentNetCommission != null
-						? Number(breakdown.agentNetCommission) +
-							Number(breakdown.companyShare ?? 0)
-						: totalCommissionBase * (dealRatePct / 100)) *
-						(share.percent / 100),
-				);
-				if (share.isCompany) {
-					gross = round2(Number(breakdown?.companyShare ?? gross));
-				} else if (
-					breakdown?.agentNetCommission != null &&
-					!share.isCompany &&
-					shares.filter((s) => !s.isCompany).length === 1
-				) {
-					gross = round2(Number(breakdown.agentNetCommission));
-				}
-
+				// Subsale/Rental: prefer locked breakdown pots (coBroker / agentNet / company).
 				const isCaseAgent =
 					share.agentId === tx.agentId || share.label === "Transaction agent";
-				const bearDeduction =
-					sstBorne === "agent" ? (isCaseAgent ? bearTx : bearCo) : 0;
+				const nonCompanyShares = shares.filter((s) => !s.isCompany);
+				const coAgentShares = nonCompanyShares.filter(
+					(s) =>
+						!(
+							s.agentId === tx.agentId || s.label === "Transaction agent"
+						),
+				);
+
+				if (share.isCompany) {
+					gross = round2(Number(breakdown?.companyShare ?? nettShare));
+				} else if (isCaseAgent && breakdown?.agentNetCommission != null) {
+					gross = round2(Number(breakdown.agentNetCommission));
+				} else if (
+					!isCaseAgent &&
+					breakdown?.coBrokerShare != null &&
+					coAgentShares.length === 1
+				) {
+					gross = round2(Number(breakdown.coBrokerShare));
+				} else if (
+					breakdown?.agentNetCommission != null &&
+					nonCompanyShares.length === 1
+				) {
+					gross = round2(Number(breakdown.agentNetCommission));
+				} else {
+					gross = round2(
+						(breakdown?.agentNetCommission != null
+							? Number(breakdown.agentNetCommission) +
+								Number(breakdown.companyShare ?? 0) +
+								Number(breakdown.coBrokerShare ?? 0)
+							: totalCommissionBase) *
+							(share.percent / 100),
+					);
+				}
+
+				// Rental/Subsale: when SST pay by Agent, keyed gross already deducts SST —
+				// Approval must not deduct again. Client/landlord: SST=0 on payout net.
 				const { sst, net } = applySstToShare({
 					gross,
 					sstPercent: sstPct,
 					sstPayBy: sstBorne,
 					isCompanyShare: share.isCompany,
-					sstBearDeduction: bearDeduction,
+					sstBearDeduction: 0,
+					grossAlreadyNetOfSst: sstBorne === "agent",
 				});
 				shareRows.push({
 					payeeAgentId: share.agentId,
@@ -1113,7 +1164,11 @@ export async function voidPayoutAdmin(opts: {
 	return updated;
 }
 
-/** Reject on Approval → Cancelled (final unless case returns to Verified/Converted). */
+/**
+ * Reject on Approval → delete the payout row (not Cancelled).
+ * If the case is Verified/Converted again later, ensurePayoutsForApprovedTransaction
+ * recreates rows because none remain for that transaction.
+ */
 export async function cancelPayoutAdmin(opts: {
 	id: string;
 	adminId: string;
@@ -1125,25 +1180,11 @@ export async function cancelPayoutAdmin(opts: {
 	if (row.payout.status !== "pending_approval" && row.payout.status !== "on_hold") {
 		throw new Error("Only pending commissions can be rejected");
 	}
-	// Company share may be cancelled for tracking status (payments remain disallowed).
-	const now = new Date();
-	const audit = appendAudit(row.payout.auditLog, {
-		at: now.toISOString(),
-		byUserId: opts.adminId,
-		byName: opts.adminName,
-		action: "cancelled",
-		notes: opts.reason ?? "Rejected on Commissions Approval",
-	});
-	const [updated] = await db
-		.update(commissionPayouts)
-		.set({
-			status: "cancelled",
-			auditLog: audit,
-			updatedAt: now,
-		})
+	const [deleted] = await db
+		.delete(commissionPayouts)
 		.where(eq(commissionPayouts.id, opts.id))
 		.returning();
-	return updated;
+	return deleted;
 }
 
 export async function addPayoutPaymentAdmin(opts: {

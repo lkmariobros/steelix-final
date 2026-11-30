@@ -251,20 +251,26 @@ export function TransactionDetailView({
 	const sstPercent =
 		prop?.sstPercent ?? bd?.sstPercent ?? (isSecondary ? 8 : undefined);
 	const totalCommission = Number(tx.commissionAmount ?? bd?.grossCommission ?? 0);
+	// Case detail always shows SST amount when % is known (even if Client pays / Approval SST=0).
 	const sstAmount =
 		bd?.sstAmount != null
 			? Number(bd.sstAmount)
 			: sstPercent != null && totalCommission > 0
 				? Math.round(totalCommission * (Number(sstPercent) / 100) * 100) / 100
 				: undefined;
+	// Secondary: Net = Total (no SST deduct on screen). NP: Net = Total − SST always.
 	const netCommission =
 		bd?.agentNetCommission != null
 			? Number(bd.agentNetCommission)
-			: sstAmount != null && prop?.sstPayBy === "agent"
-				? Math.max(0, totalCommission - sstAmount)
-				: totalCommission > 0
+			: isSecondary
+				? totalCommission > 0
 					? totalCommission
-					: undefined;
+					: undefined
+				: sstAmount != null
+					? Math.max(0, totalCommission - sstAmount)
+					: totalCommission > 0
+						? totalCommission
+						: undefined;
 	const marketLabel = isSecondary
 		? "Secondary"
 		: (tx.marketType ?? "").toLowerCase() === "primary"

@@ -7,6 +7,25 @@ const REQUIRED_BUCKETS = [
 	"portal-files",
 ] as const;
 
+/** Default for docs/profiles. Company Drive needs 5GB (portal-files or profile-files alias). */
+const DEFAULT_BUCKET_FILE_SIZE_LIMIT = 52_428_800;
+const PORTAL_BUCKET_FILE_SIZE_LIMIT = 5 * 1024 * 1024 * 1024;
+
+function isPortalDriveBucket(name: string): boolean {
+	const configured = process.env.PORTAL_FILES_BUCKET?.trim();
+	return (
+		name === "portal-files" ||
+		name === "profile-files" ||
+		(!!configured && name === configured)
+	);
+}
+
+function fileSizeLimitForBucket(name: string): number {
+	return isPortalDriveBucket(name)
+		? PORTAL_BUCKET_FILE_SIZE_LIMIT
+		: DEFAULT_BUCKET_FILE_SIZE_LIMIT;
+}
+
 let ensurePromise: Promise<void> | null = null;
 
 /** Clear cached ensure result so the next call re-checks Supabase. */
@@ -34,15 +53,28 @@ export async function ensureStorageBuckets(): Promise<void> {
 			}
 			const have = new Set((existing ?? []).map((b) => b.name));
 			for (const name of REQUIRED_BUCKETS) {
-				if (have.has(name)) continue;
-				const { error } = await supabaseAdmin.storage.createBucket(name, {
-					public: false,
-					fileSizeLimit: 52_428_800,
-				});
-				if (error && !/already exists/i.test(error.message)) {
-					console.warn(`[storage] createBucket ${name}:`, error.message);
-				} else {
-					console.log(`✅ Storage bucket ready: ${name}`);
+				const fileSizeLimit = fileSizeLimitForBucket(name);
+				if (!have.has(name)) {
+					const { error } = await supabaseAdmin.storage.createBucket(name, {
+						public: false,
+						fileSizeLimit,
+					});
+					if (error && !/already exists/i.test(error.message)) {
+						console.warn(`[storage] createBucket ${name}:`, error.message);
+					} else {
+						console.log(`✅ Storage bucket ready: ${name}`);
+					}
+					continue;
+				}
+				// Align existing Company Drive bucket to 5GB (createBucket alone won't update).
+				if (isPortalDriveBucket(name)) {
+					const { error } = await supabaseAdmin.storage.updateBucket(name, {
+						public: false,
+						fileSizeLimit,
+					});
+					if (error) {
+						console.warn(`[storage] updateBucket ${name}:`, error.message);
+					}
 				}
 			}
 		})().catch((e) => {

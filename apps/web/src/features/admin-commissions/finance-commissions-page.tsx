@@ -393,7 +393,7 @@ export function FinanceCommissionsPage({
 
 	const cancelMut = trpc.commissionPayouts.adminCancel.useMutation({
 		onSuccess: () => {
-			toast.success("Commission rejected");
+			toast.success("Commission removed from Approval");
 			void refetchAll();
 		},
 		onError: (e) => toast.error(e.message),

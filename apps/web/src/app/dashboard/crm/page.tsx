@@ -301,8 +301,11 @@ export default function CRMPage() {
 					: agentFilter === "__unassigned__"
 						? ("__unassigned__" as const)
 						: agentFilter,
-			page: currentPage,
-			limit: viewMode === "kanban" ? 200 : itemsPerPage,
+			// Kanban needs a high cap so "All Stages" is not truncated to ~200
+			// newest rows (which can hide New Lead cards until stage is filtered).
+			page: viewMode === "kanban" ? 1 : currentPage,
+			limit: viewMode === "kanban" ? 5000 : itemsPerPage,
+			forExport: viewMode === "kanban" ? true : undefined,
 		},
 		{
 			enabled: !!session,

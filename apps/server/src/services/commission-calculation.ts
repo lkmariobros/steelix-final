@@ -303,7 +303,11 @@ export async function buildSecondaryCommissionPatch(
 	const existing = tx.commissionBreakdown as { marketType?: string } | null;
 	if (existing?.marketType === "secondary") return {};
 
-	const property = tx.propertyData as { price?: number } | null | undefined;
+	const property = tx.propertyData as {
+		price?: number;
+		sstPercent?: number;
+		sstPayBy?: string;
+	} | null | undefined;
 	const price = property?.price ?? 0;
 	if (price <= 0) return {};
 
@@ -347,6 +351,12 @@ export async function buildSecondaryCommissionPatch(
 	);
 	const leadershipBonus = toLeadershipBreakdownSnapshot(lbCalc);
 
+	// Persist SST for case detail display (Approval still uses SST=0 when Client pays;
+	// when Agent pays, keyed gross is already net of SST so Approval does not deduct again).
+	const sstPercent = Number(property?.sstPercent ?? 8) || 0;
+	const sstAmount =
+		Math.round(enhanced.totalCommission * (sstPercent / 100) * 100) / 100;
+
 	return {
 		commissionType: tx.commissionType,
 		commissionValue: commissionValue.toFixed(2),
@@ -357,6 +367,10 @@ export async function buildSecondaryCommissionPatch(
 			nettPrice: price,
 			commissionRatePercent: commissionRate,
 			grossCommission: enhanced.totalCommission,
+			sstPercent,
+			sstAmount,
+			sstPayBy: property?.sstPayBy ?? "client",
+			// Case detail: Net = Total (no SST deduct). Agent share remains agentEarnings.
 			agentNetCommission: enhanced.agentEarnings,
 			agentSharePercent: companySplit,
 			companyShare: enhanced.companyShare,
