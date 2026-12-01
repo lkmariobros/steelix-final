@@ -180,6 +180,26 @@ function uBlock(v: unknown): string {
 	return `<div class="u-block">${esc(text(v))}</div>`;
 }
 
+/** Five blank underline rows for Other Conditions (Lily 26.11.2026). */
+function otherConditionsBlock(): string {
+	const rows = Array.from({ length: 5 }, () => '<div class="u-block">&nbsp;</div>').join(
+		"\n    ",
+	);
+	return `<div class="other">
+  <p><strong>Other Conditions:</strong></p>
+    ${rows}
+</div>`;
+}
+
+/** Right-aligned ": RM …" amount column used on Letter of Offer (sample R001026). */
+function amtRow(numLabel: string, labelHtml: string, amount: string): string {
+	return `<div class="amt-row">
+  <span class="amt-num">${esc(numLabel)}</span>
+  <span class="amt-label">${labelHtml}</span>
+  <span class="amt-val">: RM ${esc(amount)}</span>
+</div>`;
+}
+
 function firstDate(...vals: unknown[]): Date | null {
 	for (const v of vals) {
 		if (v instanceof Date) {
@@ -231,10 +251,18 @@ function partyLine(p?: Party | null): string {
 	return ic ? `${p.name} (${ic})` : p.name;
 }
 
+/** Extra blank signature lines — Lily asked for ~3 more signing rows. */
+function sigBlankLines(count = 3): string {
+	return Array.from({ length: count }, () => '<div class="sig-line"></div>').join(
+		"\n  ",
+	);
+}
+
 function sigCol(label: string, party?: Party | null): string {
 	return `<div class="sig-col">
   <div class="sig-head">${esc(label)}</div>
-  <div class="sig-line"></div>
+  <div class="sig-line sig-line-main"></div>
+  ${sigBlankLines(3)}
   <div class="sig-row"><span>Name</span><span>:</span>${u(party?.name, 14)}</div>
   <div class="sig-row"><span>NRIC No</span><span>:</span>${u(party?.icNo, 14)}</div>
   <div class="sig-row"><span>Address</span><span>:</span>${u(party?.address, 14)}</div>
@@ -245,7 +273,8 @@ function sigCol(label: string, party?: Party | null): string {
 function sigColShort(label: string, party?: Party | null): string {
 	return `<div class="sig-col">
   <div class="sig-head">${esc(label)}</div>
-  <div class="sig-line"></div>
+  <div class="sig-line sig-line-main"></div>
+  ${sigBlankLines(3)}
   <div class="sig-row"><span>Name</span><span>:</span>${u(party?.name, 14)}</div>
   <div class="sig-row"><span>NRIC No</span><span>:</span>${u(party?.icNo, 14)}</div>
   <div class="sig-row"><span>Date</span><span>:</span>${u("", 14)}</div>
@@ -292,6 +321,8 @@ function letterShell(
     .co-meta { font-size: ${compact ? "8.5px" : "10px"}; line-height: 1.25; margin-top: 2px; }
     h1 { text-align: center; font-size: ${compact ? "12px" : "14px"}; margin: ${compact ? "2px 0 1px" : "6px 0 4px"}; letter-spacing: 0.04em; text-decoration: underline; }
     .case { text-align: right; font-size: ${compact ? "10px" : "12px"}; margin: 0 0 ${compact ? "2px" : "8px"}; }
+    .case-label { font-weight: 700; }
+    .case-no { display: inline-block; min-width: ${compact ? "7em" : "8em"}; border-bottom: 1px solid #111; padding: 0 4px 1px; font-weight: 700; font-size: ${compact ? "13px" : "15px"}; color: #c00000; letter-spacing: 0.02em; line-height: 1.2; }
     ol.clauses { padding-left: ${compact ? "15px" : "18px"}; margin: ${compact ? "2px 0" : "6px 0"}; }
     ol.clauses ol { margin: ${compact ? "1px 0" : "4px 0"}; padding-left: 16px; }
     ol.clauses li { margin: 0 0 ${compact ? "1px" : "6px"}; }
@@ -299,17 +330,25 @@ function letterShell(
     .u { display: inline-block; min-height: 1em; border-bottom: 1px solid #111; padding: 0 4px; line-height: 1.2; }
     .u-block { border-bottom: 1px solid #111; min-height: ${compact ? "1.05em" : "1.3em"}; padding: 1px 4px ${compact ? "1px" : "2px"}; margin: ${compact ? "1px 0 2px" : "2px 0 6px"}; }
     .intro { text-align: justify; }
-    .sig { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: ${compact ? "8px" : "16px"}; margin-top: ${compact ? "4px" : "16px"}; }
+    .amt-list { margin: ${compact ? "2px 0 3px" : "4px 0 8px"}; }
+    .amt-row { display: grid; grid-template-columns: 1.5em minmax(0, 1fr) 8.2em; gap: 4px; align-items: end; margin: ${compact ? "1px 0" : "3px 0"}; }
+    .amt-num { font-weight: 400; }
+    .amt-label { min-width: 0; }
+    .amt-val { border-bottom: 1px solid #111; white-space: nowrap; padding: 0 2px 1px; text-align: left; font-variant-numeric: tabular-nums; }
+    .amt-total .amt-label { font-weight: 700; }
+    .sig { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: ${compact ? "8px" : "16px"}; margin-top: ${compact ? "6px" : "16px"}; }
     .sig.two { grid-template-columns: 1fr 1fr; }
     .sig-col { min-width: 0; }
     .sig-head { font-weight: 700; min-height: ${compact ? "1.15em" : "2.4em"}; }
-    .sig-line { border-bottom: 1px solid #111; height: ${compact ? "14px" : "28px"}; margin: ${compact ? "0 0 2px" : "2px 0 8px"}; }
+    .sig-line { border-bottom: 1px solid #111; height: ${compact ? "10px" : "16px"}; margin: ${compact ? "0 0 1px" : "1px 0 4px"}; }
+    .sig-line-main { height: ${compact ? "16px" : "28px"}; margin-bottom: ${compact ? "2px" : "6px"}; }
     .sig-row { display: grid; grid-template-columns: 4.6em 0.7em 1fr; gap: 4px; align-items: end; margin: ${compact ? "0" : "3px 0"}; }
     .rule { border: 0; border-top: 1px dashed #111; margin: ${compact ? "4px 0" : "12px 0"}; }
     .notes { margin-top: 14px; font-size: 8.5px; line-height: 1.25; }
     .notes p { margin: 3px 0; text-align: justify; }
     .tiny { font-size: 8px; font-style: italic; }
-    .other { margin-top: ${compact ? "2px" : "8px"}; }
+    .other { margin-top: ${compact ? "10px" : "18px"}; }
+    .other .u-block { margin: ${compact ? "2px 0" : "4px 0"}; min-height: ${compact ? "1.15em" : "1.4em"}; }
     .footer-legal { margin-top: ${compact ? "3px" : "10px"}; font-size: ${compact ? "7.5px" : "8px"}; text-align: justify; }
     @media print { .no-print { display: none !important; } body { font-size: ${compact ? "9.25px" : "10.5px"}; } }
   </style>
@@ -330,7 +369,7 @@ function letterShell(
     <img class="stamp" src="${EJEN_HARTA_STAMP_DATA_URI}" alt="Ejen Harta Tanah E(3)0716" />
   </div>
   <h1>${esc(title)}</h1>
-  <div class="case"><strong>CASE NO.:</strong> ${u(caseNo, 10)}</div>
+  <div class="case"><span class="case-label">CASE NO.:</span> <span class="case-no">${caseNo ? esc(caseNo) : "&nbsp;"}</span></div>
   ${body}
 </body>
 </html>`;
@@ -440,13 +479,17 @@ function looRent(ctx: FormCtx): string {
   <p><strong>Landlord:</strong> ${u(partyLine(ctx.landlord) || text(ctx.landlord.name), 28)}</p>
   <p><strong>Tenant:</strong> ${u(partyLine(ctx.tenant) || text(ctx.tenant.name), 28)}</p>
   <p class="intro">I/We (“Tenant”) have inspected the above property and hereby offer to rent the said property on the following terms &amp; conditions:-</p>
-  <ol class="clauses">
-    <li>Advance Rental for one month (inclusive / exclusive of service charge) : RM ${u(formatMoney(earnest), 8)}</li>
-    <li>Security Deposit (equivalent to ${u(securityMonths, 2)} month/s rental) : RM ${u(formatMoney(security), 8)}</li>
-    <li>Utility Deposit (Electricity, Water and Sewerage) (equivalent to ${u(utilityMonths, 3)} month/s rental) : RM ${u(formatMoney(utilities), 8)}</li>
-    <li>Stamping fee and disbursement of Tenancy Agreement : RM ${u(formatMoney(stamping), 8)}</li>
-  </ol>
-  <p><strong>Total to be paid before the release of keys : RM ${u(formatMoney(total), 8)}</strong></p>
+  <div class="amt-list">
+    ${amtRow("1.", "Advance Rental for one month (inclusive / exclusive of service charge)", formatMoney(earnest) || "____________")}
+    ${amtRow("2.", `Security Deposit (equivalent to ${esc(securityMonths || "____")} month/s rental)`, formatMoney(security) || "____________")}
+    ${amtRow("3.", `Utility Deposit (Electricity, Water and Sewerage) (equivalent to ${esc(utilityMonths || "____")} month/s rental)`, formatMoney(utilities) || "____________")}
+    ${amtRow("4.", "Stamping fee and disbursement of Tenancy Agreement", formatMoney(stamping) || "____________")}
+    <div class="amt-row amt-total">
+      <span class="amt-num"></span>
+      <span class="amt-label">Total to be paid before the release of keys</span>
+      <span class="amt-val">: RM ${esc(formatMoney(total) || "____________")}</span>
+    </div>
+  </div>
   <ol class="clauses" start="5">
     <li>Period of Tenancy : ${u(years, 4)} year/s with an option to renew for another ${u(renew, 4)} year/s at the prevailing market rate.</li>
     <li>Commencement Date : ${u(formatDate(ctx.prop.rentFrom), 16)}</li>
@@ -473,8 +516,7 @@ function looRent(ctx: FormCtx): string {
     ${sigColShort("Landlord's Signature :", ctx.landlord)}
     ${sigColShort("Witness Signature :", ctx.witness)}
   </div>
-  <p class="other"><strong>Other Conditions:</strong></p>
-  ${uBlock("")}
+  ${otherConditionsBlock()}
   ${legalFooter()}`;
 }
 
@@ -517,8 +559,7 @@ function loaSell(ctx: FormCtx): string {
     ${sigCol("Vendor's Signature :", ctx.secondVendor)}
     ${sigCol("Witness Signature :", ctx.witness)}
   </div>
-  <p class="other"><strong>Other Conditions:</strong></p>
-  ${uBlock("")}
+  ${otherConditionsBlock()}
   ${agencyNotes()}`;
 }
 
@@ -532,8 +573,10 @@ function looPurchase(ctx: FormCtx): string {
   <p><strong>Vendor:</strong> ${u(partyLine(ctx.vendor) || text(ctx.vendor.name), 28)}</p>
   <p><strong>Purchaser:</strong> ${u(partyLine(ctx.purchaser) || text(ctx.purchaser.name), 28)}</p>
   <p class="intro">I/We have inspected the above property and hereby offer to purchase the said property on the following terms &amp; conditions:-</p>
-  <ol class="clauses">
-    <li>Purchase Price: RM ${u(formatMoney(spa), 10)} Only.</li>
+  <div class="amt-list">
+    ${amtRow("1.", "Purchase Price", formatMoney(spa) ? `${formatMoney(spa)} Only` : "____________")}
+  </div>
+  <ol class="clauses" start="2">
     <li>Payment Terms: Payment shall be in the following terms:-
       <ol type="a">
         <li>10% of price stated in the Sale &amp; Purchase Agreement (“SPA”) to be paid upon signing SPA;</li>
@@ -572,8 +615,7 @@ function looPurchase(ctx: FormCtx): string {
     ${sigColShort("Vendor's Signature :", ctx.secondVendor)}
     ${sigColShort("Witness Signature :", ctx.witness)}
   </div>
-  <p class="other"><strong>Other Conditions:</strong></p>
-  ${uBlock("")}
+  ${otherConditionsBlock()}
   ${legalFooter()}`;
 }
 

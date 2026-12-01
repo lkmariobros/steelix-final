@@ -152,6 +152,8 @@ const coBrokeAgentEntrySchema = z.object({
 	id: z.string(),
 	internalAgentId: z.string().optional(),
 	agentName: z.string().optional(),
+	nickName: z.string().optional(),
+	agentCode: z.string().optional(),
 	agencyName: z.string().optional(),
 	commissionSplit: z
 		.number()

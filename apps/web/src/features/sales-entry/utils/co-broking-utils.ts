@@ -5,6 +5,10 @@ export type CoBrokeAgentEntry = {
 	id: string;
 	internalAgentId?: string;
 	agentName?: string;
+	/** Nickname for display: Name (Nick DT00001) */
+	nickName?: string;
+	/** Agent code — show this, not branch (Lily 26.11.2026) */
+	agentCode?: string;
 	agencyName?: string;
 	/** This co-broker's share of total commission (0–100) */
 	commissionSplit?: number;
@@ -77,6 +81,14 @@ export function normalizeCoBrokingAgents(
 			agentPhone: data.agentPhone ?? "",
 		},
 	];
+}
+
+/** Known Devots branch labels — must not appear as Agent display suffix. */
+const BRANCH_LABELS = new Set(["GENTING", "PUCHONG"]);
+
+export function isDevotsBranchLabel(value?: string | null): boolean {
+	const v = value?.trim().toUpperCase();
+	return Boolean(v && BRANCH_LABELS.has(v));
 }
 
 /** Persist agents + mirror first entry onto legacy fields for older readers. */

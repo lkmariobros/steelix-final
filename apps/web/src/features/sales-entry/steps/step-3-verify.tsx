@@ -27,7 +27,9 @@ import {
 	ValidationSummaryDialog,
 } from "@/components/validation-summary-dialog";
 import { isRentalTransactionType } from "@/features/transactions/payment-method-utils";
+import { isDevotsBranchLabel } from "@/features/sales-entry/utils/co-broking-utils";
 import { loadTempTransactionDocuments } from "@/hooks/use-document-upload";
+import { formatAgentPickerLabel } from "@/lib/agent-display";
 import { formatDateDMY } from "@/lib/date-format";
 
 import {
@@ -512,7 +514,32 @@ export function StepVerify({
 													commissionSplit: data.coBrokingData.commissionSplit,
 												},
 											]
-									).map((agent, idx) => (
+									).map((agent, idx) => {
+										const nick =
+											"nickName" in agent
+												? (agent.nickName as string | undefined)
+												: undefined;
+										const code =
+											"agentCode" in agent
+												? (agent.agentCode as string | undefined)
+												: undefined;
+										const label =
+											code || nick
+												? formatAgentPickerLabel({
+														name: agent.agentName,
+														nickName: nick,
+														agentCode: code,
+													})
+												: [
+														agent.agentName || "Co-broke agent",
+														agent.agencyName &&
+														!isDevotsBranchLabel(agent.agencyName)
+															? agent.agencyName
+															: null,
+													]
+														.filter(Boolean)
+														.join(" · ");
+										return (
 										<li
 											key={
 												"id" in agent && agent.id
@@ -521,10 +548,7 @@ export function StepVerify({
 											}
 											className="rounded border px-3 py-2"
 										>
-											<p className="font-medium">
-												{agent.agentName || "Co-broke agent"}
-												{agent.agencyName ? ` · ${agent.agencyName}` : ""}
-											</p>
+											<p className="font-medium">{label}</p>
 											<p className="text-muted-foreground text-xs">
 												{agent.agentPhone || "—"}
 												{agent.commissionSplit != null
@@ -532,7 +556,8 @@ export function StepVerify({
 													: ""}
 											</p>
 										</li>
-									))}
+										);
+									})}
 								</ul>
 							</section>
 						</>

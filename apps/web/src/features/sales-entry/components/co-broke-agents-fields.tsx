@@ -100,9 +100,12 @@ export function CoBrokeAgentsFields({
 		updateAgent(entryId, {
 			internalAgentId: agent.id,
 			agentName: agent.name ?? "",
+			nickName: agent.nickName ?? "",
+			agentCode: agent.agentCode ?? "",
 			agentEmail: agent.email ?? "",
 			agentPhone: agent.phone ?? "",
-			agencyName: agent.branch ?? "Devots",
+			// Store agency as Devots — never branch (Lily: show Agent Code, not branch)
+			agencyName: "Devots",
 			contactInfo: [agent.email, agent.phone].filter(Boolean).join(" · "),
 		});
 		setSearchById((prev) => ({ ...prev, [entryId]: "" }));
@@ -114,6 +117,8 @@ export function CoBrokeAgentsFields({
 		updateAgent(entryId, {
 			internalAgentId: undefined,
 			agentName: "",
+			nickName: "",
+			agentCode: "",
 			agentEmail: "",
 			agentPhone: "",
 			agencyName: "",

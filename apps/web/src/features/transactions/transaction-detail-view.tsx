@@ -17,6 +17,7 @@ import { trpc } from "@/utils/trpc";
 import { ChevronDown, FileText, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { TransactionDocumentsPanel } from "./transaction-documents-panel";
+import { isDevotsBranchLabel } from "@/features/sales-entry/utils/co-broking-utils";
 import { formatAgentPickerLabel } from "@/lib/agent-display";
 import {
 	formatRm,
@@ -25,6 +26,13 @@ import {
 	formatTransactionDateTime,
 	getStatusBadgeClass,
 } from "./transaction-detail-utils";
+
+function formatRmPlain(amount: number): string {
+	return new Intl.NumberFormat("en-MY", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 2,
+	}).format(amount);
+}
 
 type Party = {
 	name?: string;
@@ -94,6 +102,8 @@ export type TransactionDetailRecord = {
 	coBrokingData?: {
 		agents?: Array<{
 			agentName?: string;
+			nickName?: string;
+			agentCode?: string;
 			agencyName?: string;
 			commissionSplit?: number;
 			agentEmail?: string;
@@ -107,7 +117,13 @@ export type TransactionDetailRecord = {
 		agentEmail?: string;
 		agentPhone?: string;
 		contactInfo?: string;
+		internalAgentId?: string;
 	} | null;
+	/** Resolved co-agent profiles (id → name/nick/code) for Agent Code display. */
+	coAgentDirectory?: Record<
+		string,
+		{ name?: string | null; nickName?: string | null; agentCode?: string | null }
+	> | null;
 	commissionBreakdown?: Record<string, unknown> | null;
 	documents?:
 		| {
@@ -245,9 +261,11 @@ export function TransactionDetailView({
 							agentName: coBroking.agentName,
 							commissionSplit: coBroking.commissionSplit,
 							agencyName: coBroking.agencyName,
+							internalAgentId: coBroking.internalAgentId,
 						},
 					]
 				: [];
+	const coAgentDirectory = tx.coAgentDirectory ?? {};
 	const sstPercent =
 		prop?.sstPercent ?? bd?.sstPercent ?? (isSecondary ? 8 : undefined);
 	const totalCommission = Number(tx.commissionAmount ?? bd?.grossCommission ?? 0);
@@ -258,19 +276,63 @@ export function TransactionDetailView({
 			: sstPercent != null && totalCommission > 0
 				? Math.round(totalCommission * (Number(sstPercent) / 100) * 100) / 100
 				: undefined;
-	// Secondary: Net = Total (no SST deduct on screen). NP: Net = Total − SST always.
-	const netCommission =
-		bd?.agentNetCommission != null
-			? Number(bd.agentNetCommission)
-			: isSecondary
-				? totalCommission > 0
-					? totalCommission
-					: undefined
-				: sstAmount != null
-					? Math.max(0, totalCommission - sstAmount)
-					: totalCommission > 0
-						? totalCommission
-						: undefined;
+	// Secondary: Net = Total (no SST deduct on screen).
+	// New project: Net = Total − SST always (Lily 26.11.2026) — do not prefer breakdown.agentNetCommission.
+	const netCommission = isSecondary
+		? totalCommission > 0
+			? totalCommission
+			: undefined
+		: sstAmount != null && totalCommission > 0
+			? Math.round((totalCommission - sstAmount) * 100) / 100
+			: totalCommission > 0
+				? totalCommission
+				: undefined;
+	const netCommissionDisplay =
+		!isSecondary &&
+		sstAmount != null &&
+		totalCommission > 0 &&
+		netCommission != null
+			? `${formatRmPlain(totalCommission)}-${formatRmPlain(sstAmount)}=${formatRmPlain(netCommission)}`
+			: netCommission != null
+				? formatRm(netCommission)
+				: undefined;
+
+	function coAgentDisplayLabel(a: {
+		agentName?: string;
+		nickName?: string;
+		agentCode?: string;
+		agencyName?: string;
+		internalAgentId?: string;
+	}): string {
+		const profile = a.internalAgentId
+			? coAgentDirectory[a.internalAgentId]
+			: undefined;
+		const code = a.agentCode?.trim() || profile?.agentCode?.trim() || null;
+		const nick = a.nickName?.trim() || profile?.nickName?.trim() || null;
+		const name =
+			a.agentName?.trim() || profile?.name?.trim() || "Co-agent";
+		const isCompanyShare =
+			/^devots/i.test(name) ||
+			(code != null && !/^DT\d+/i.test(code) && /^devots$/i.test(code));
+		// Real agents: Name (Nick DT00008). Company share: plain name, never branch.
+		if (!isCompanyShare && code && /^DT\d+/i.test(code)) {
+			return formatAgentPickerLabel({
+				name,
+				nickName: nick,
+				agentCode: code,
+			});
+		}
+		if (isCompanyShare) return name;
+		const agency = a.agencyName?.trim();
+		if (
+			agency &&
+			!isDevotsBranchLabel(agency) &&
+			agency.toLowerCase() !== "devots"
+		) {
+			return `${name} (${agency})`;
+		}
+		return name;
+	}
 	const marketLabel = isSecondary
 		? "Secondary"
 		: (tx.marketType ?? "").toLowerCase() === "primary"
@@ -403,8 +465,7 @@ export function TransactionDetailView({
 								<div key={`${a.agentName ?? "co"}-${i}`}>
 									<p className="text-muted-foreground text-xs">Co-agent</p>
 									<p className="font-medium text-sm">
-										{a.agentName?.trim() || "Co-agent"}
-										{a.agencyName ? ` (${a.agencyName})` : ""}
+										{coAgentDisplayLabel(a)}
 									</p>
 									<p className="text-muted-foreground text-sm">
 										{Number(a.commissionSplit) || 0}%
@@ -716,9 +777,7 @@ export function TransactionDetailView({
 					/>
 					<DetailRow
 						label="Net Commission"
-						value={
-							netCommission != null ? formatRm(netCommission) : undefined
-						}
+						value={netCommissionDisplay}
 					/>
 					{isSecondary ? (
 						<>

@@ -111,6 +111,49 @@ async function recordPayoutsIfVerified(
 	}
 }
 
+/** Resolve internal co-broke agents → name/nick/code for case detail (Agent Code, not branch). */
+async function resolveCoAgentDirectory(coBrokingData: unknown): Promise<
+	Record<
+		string,
+		{ name: string | null; nickName: string | null; agentCode: string | null }
+	>
+> {
+	const co = coBrokingData as
+		| {
+				internalAgentId?: string;
+				agents?: Array<{ internalAgentId?: string }>;
+		  }
+		| null
+		| undefined;
+	const ids = new Set<string>();
+	if (co?.internalAgentId?.trim()) ids.add(co.internalAgentId.trim());
+	for (const a of co?.agents ?? []) {
+		if (a.internalAgentId?.trim()) ids.add(a.internalAgentId.trim());
+	}
+	if (ids.size === 0) return {};
+	const rows = await db
+		.select({
+			id: user.id,
+			name: user.name,
+			nickName: user.nickName,
+			agentCode: user.agentCode,
+		})
+		.from(user)
+		.where(inArray(user.id, [...ids]));
+	const out: Record<
+		string,
+		{ name: string | null; nickName: string | null; agentCode: string | null }
+	> = {};
+	for (const r of rows) {
+		out[r.id] = {
+			name: r.name ?? null,
+			nickName: r.nickName ?? null,
+			agentCode: r.agentCode ?? null,
+		};
+	}
+	return out;
+}
+
 async function recallPayoutsIfRevoked(
 	updated: typeof transactions.$inferSelect | undefined,
 	admin: { id: string; name?: string | null },
@@ -721,11 +764,15 @@ export const transactionsRouter = router({
 					coBrokingData: transaction.coBrokingData,
 					commissionBreakdown: transaction.commissionBreakdown,
 				});
+				const coAgentDirectory = await resolveCoAgentDirectory(
+					transaction.coBrokingData,
+				);
 
 				return {
 					...transaction,
 					viewerRole: share.viewerRole,
 					myCommissionAmount: share.myCommissionAmount,
+					coAgentDirectory,
 				};
 			} catch (e) {
 				if (isTransactionsSchemaOutdatedError(e)) {
@@ -1083,9 +1130,12 @@ export const transactionsRouter = router({
 					});
 				}
 
+				const coAgentDirectory = await resolveCoAgentDirectory(row.coBrokingData);
+
 				return {
 					...row,
 					status: normalizeLegacyStatus(row.status),
+					coAgentDirectory,
 				};
 			} catch (e) {
 				if (isTransactionsSchemaOutdatedError(e)) {
