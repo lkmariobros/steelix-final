@@ -434,7 +434,8 @@ export const agentTiersRouter = router({
 
 		const recentPayments = payments.slice(0, 10).map((p) => {
 			const base = Number.parseFloat(p.originalCommissionAmount || "0");
-			const rate = Number.parseFloat(p.leadershipBonusRate || "0");
+			// DB column is integer (%), not a decimal string
+			const rate = Number(p.leadershipBonusRate ?? 0);
 			const amount = Number.parseFloat(p.leadershipBonusAmount || "0");
 			const downlineLabel =
 				p.downlineNickName ||
