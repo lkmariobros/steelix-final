@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
 	AGENT_TIER_CONFIG,
 	type AgentTier,
@@ -7,9 +8,16 @@ import {
 	leadershipBonusPayments,
 	user,
 } from "../models/auth";
+import { transactions } from "../models/transactions";
 import { db } from "../utils/db";
-import { allocateLeadershipBonus } from "./leadership-bonus";
+import {
+	allocateLeadershipBonus,
+	buildCumulativePercents,
+	loadOwnTierPercents,
+} from "./leadership-bonus";
 import { resolveTierConfig, type ResolvedTierConfig } from "./tier-config";
+
+const lbDownline = alias(user, "lb_downline");
 
 /**
  * Agent tier management utilities for commission calculations
@@ -467,7 +475,7 @@ export async function createLeadershipBonusPayment(
 }
 
 /**
- * Get leadership bonus payments for an upline agent
+ * Get leadership bonus payments for an upline agent (with case + downline labels for calc UI).
  */
 export async function getLeadershipBonusPayments(uplineAgentId: string) {
 	return await db
@@ -475,10 +483,18 @@ export async function getLeadershipBonusPayments(uplineAgentId: string) {
 			id: leadershipBonusPayments.id,
 			transactionId: leadershipBonusPayments.transactionId,
 			downlineAgentId: leadershipBonusPayments.downlineAgentId,
+			downlineName: lbDownline.name,
+			downlineNickName: lbDownline.nickName,
+			downlineAgentCode: lbDownline.agentCode,
+			caseNo: transactions.caseNo,
+			projectName: transactions.projectName,
+			unitNo: transactions.unitNo,
 			uplineTier: leadershipBonusPayments.uplineTier,
+			/** Agent receivable base used for LB (RM). */
 			originalCommissionAmount:
 				leadershipBonusPayments.originalCommissionAmount,
 			companyShareAmount: leadershipBonusPayments.companyShareAmount,
+			/** Effective % applied for this upline on the case. */
 			leadershipBonusRate: leadershipBonusPayments.leadershipBonusRate,
 			leadershipBonusAmount: leadershipBonusPayments.leadershipBonusAmount,
 			status: leadershipBonusPayments.status,
@@ -486,8 +502,42 @@ export async function getLeadershipBonusPayments(uplineAgentId: string) {
 			createdAt: leadershipBonusPayments.createdAt,
 		})
 		.from(leadershipBonusPayments)
+		.leftJoin(
+			lbDownline,
+			eq(leadershipBonusPayments.downlineAgentId, lbDownline.id),
+		)
+		.leftJoin(
+			transactions,
+			eq(leadershipBonusPayments.transactionId, transactions.id),
+		)
 		.where(eq(leadershipBonusPayments.uplineAgentId, uplineAgentId))
-		.orderBy(leadershipBonusPayments.createdAt);
+		.orderBy(desc(leadershipBonusPayments.createdAt));
+}
+
+/** Tier rate labels for agent-facing “how calculated” UI. */
+export async function getLeadershipBonusCalculationGuide() {
+	const ownTierPercents = await loadOwnTierPercents();
+	const cumulativePercents = buildCumulativePercents(ownTierPercents);
+	const [sl, tl, gl, su] = ownTierPercents;
+	return {
+		formula:
+			"Leadership Bonus = Downline agent receivable × your effective rate %",
+		explanation:
+			"On each case, your effective rate is the unclaimed leadership tiers up to your rank (cumulative). Each tier is claimed once along the upline chain.",
+		ownTierRates: {
+			sales_leader: sl ?? 0,
+			team_leader: tl ?? 0,
+			group_leader: gl ?? 0,
+			supreme_leader: su ?? 0,
+		},
+		cumulativeCeilings: {
+			advisor: cumulativePercents[0] ?? 0,
+			sales_leader: cumulativePercents[1] ?? 0,
+			team_leader: cumulativePercents[2] ?? 0,
+			group_leader: cumulativePercents[3] ?? 0,
+			supreme_leader: cumulativePercents[4] ?? 0,
+		},
+	};
 }
 
 /**

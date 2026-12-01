@@ -118,6 +118,43 @@ export interface TeamLeaderboardItem {
 
 export type TeamLeaderboardData = TeamLeaderboardItem[];
 
+export interface LeadershipBonusPaymentBreakdown {
+	id: string;
+	transactionId: string | null;
+	caseNo: string | null;
+	projectName: string | null;
+	unitNo: string | null;
+	downlineAgentId: string | null;
+	downlineName: string;
+	downlineAgentCode: string | null;
+	uplineTier: string | null;
+	baseAmount: number;
+	effectiveRatePercent: number;
+	bonusAmount: number;
+	status: string | null;
+	paidAt: Date | string | null;
+	createdAt: Date | string | null;
+	calculationLine: string;
+}
+
+export interface LeadershipBonusCalculationGuide {
+	formula: string;
+	explanation: string;
+	ownTierRates: {
+		sales_leader: number;
+		team_leader: number;
+		group_leader: number;
+		supreme_leader: number;
+	};
+	cumulativeCeilings: {
+		advisor: number;
+		sales_leader: number;
+		team_leader: number;
+		group_leader: number;
+		supreme_leader: number;
+	};
+}
+
 export interface BonusSummaryData {
 	currentTier: string | null | undefined;
 	leadershipBonusRate: number;
@@ -125,7 +162,8 @@ export interface BonusSummaryData {
 	totalPendingBonus: number;
 	totalPaidBonus: number;
 	totalEarnings: number;
-	recentPayments: unknown[];
+	calculation?: LeadershipBonusCalculationGuide;
+	recentPayments: LeadershipBonusPaymentBreakdown[];
 }
 
 export interface UplineData {

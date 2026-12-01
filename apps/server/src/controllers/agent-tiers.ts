@@ -11,6 +11,7 @@ import {
 	getAgentTierHistory,
 	getAgentTierInfo,
 	getDownlineAgents,
+	getLeadershipBonusCalculationGuide,
 	getLeadershipBonusPayments,
 	getUplineInfo,
 	promoteAgentTier,
@@ -408,11 +409,14 @@ export const agentTiersRouter = router({
 			return await getLeadershipBonusPayments(input.agentId);
 		}),
 
-	// Get leadership bonus summary for current user
+	// Get leadership bonus summary for current user (totals + how figure is calculated)
 	getMyLeadershipBonusSummary: protectedProcedure.query(async ({ ctx }) => {
-		const payments = await getLeadershipBonusPayments(ctx.session.user.id);
-		const downline = await getDownlineAgents(ctx.session.user.id);
-		const agentInfo = await getAgentTierInfo(ctx.session.user.id);
+		const [payments, downline, agentInfo, calculation] = await Promise.all([
+			getLeadershipBonusPayments(ctx.session.user.id),
+			getDownlineAgents(ctx.session.user.id),
+			getAgentTierInfo(ctx.session.user.id),
+			getLeadershipBonusCalculationGuide(),
+		]);
 
 		const totalPending = payments
 			.filter((p) => p.status === "pending")
@@ -428,6 +432,42 @@ export const agentTiersRouter = router({
 				0,
 			);
 
+		const recentPayments = payments.slice(0, 10).map((p) => {
+			const base = Number.parseFloat(p.originalCommissionAmount || "0");
+			const rate = Number.parseFloat(p.leadershipBonusRate || "0");
+			const amount = Number.parseFloat(p.leadershipBonusAmount || "0");
+			const downlineLabel =
+				p.downlineNickName ||
+				p.downlineName ||
+				p.downlineAgentCode ||
+				"Downline agent";
+			return {
+				id: p.id,
+				transactionId: p.transactionId,
+				caseNo: p.caseNo,
+				projectName: p.projectName,
+				unitNo: p.unitNo,
+				downlineAgentId: p.downlineAgentId,
+				downlineName: downlineLabel,
+				downlineAgentCode: p.downlineAgentCode,
+				uplineTier: p.uplineTier,
+				baseAmount: Math.round(base * 100) / 100,
+				effectiveRatePercent: Math.round(rate * 100) / 100,
+				bonusAmount: Math.round(amount * 100) / 100,
+				status: p.status,
+				paidAt: p.paidAt,
+				createdAt: p.createdAt,
+				/** e.g. "2,599.26 × 26% = 675.81" */
+				calculationLine: `${base.toLocaleString("en-MY", {
+					minimumFractionDigits: 2,
+					maximumFractionDigits: 2,
+				})} × ${rate}% = ${amount.toLocaleString("en-MY", {
+					minimumFractionDigits: 2,
+					maximumFractionDigits: 2,
+				})}`,
+			};
+		});
+
 		return {
 			currentTier: agentInfo.agentTier,
 			leadershipBonusRate: agentInfo.leadershipBonusRate,
@@ -435,7 +475,8 @@ export const agentTiersRouter = router({
 			totalPendingBonus: Math.round(totalPending * 100) / 100,
 			totalPaidBonus: Math.round(totalPaid * 100) / 100,
 			totalEarnings: Math.round((totalPending + totalPaid) * 100) / 100,
-			recentPayments: payments.slice(0, 10),
+			calculation,
+			recentPayments,
 		};
 	}),
 });

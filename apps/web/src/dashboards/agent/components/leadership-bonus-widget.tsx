@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAgentDashboard } from "@/contexts/agent-dashboard-context";
+import type { LeadershipBonusPaymentBreakdown } from "@/contexts/agent-dashboard-context";
 import {
 	AGENT_TIER_CONFIG,
 	type AgentTier,
@@ -20,6 +21,7 @@ import { formatCurrency } from "@/lib/format-currency";
 import { cn } from "@/lib/utils";
 import {
 	RiArrowUpLine,
+	RiCalculatorLine,
 	RiMoneyDollarCircleLine,
 	RiTeamLine,
 	RiTimeLine,
@@ -29,6 +31,61 @@ import { InsightMetricCard } from "./insight-metric-card";
 
 interface LeadershipBonusWidgetProps {
 	className?: string;
+}
+
+function statusLabel(status: string | null | undefined) {
+	if (status === "paid") return "Paid";
+	if (status === "pending") return "Pending";
+	if (status === "cancelled") return "Cancelled";
+	return status || "—";
+}
+
+function PaymentRow({ payment }: { payment: LeadershipBonusPaymentBreakdown }) {
+	const caseLabel = payment.caseNo || "Case";
+	const detailBits = [payment.projectName, payment.unitNo]
+		.filter(Boolean)
+		.join(" · ");
+
+	return (
+		<div className="rounded-xl border border-border/40 bg-background/60 px-3 py-3">
+			<div className="flex flex-wrap items-start justify-between gap-2">
+				<div className="min-w-0 space-y-0.5">
+					<p className="font-semibold text-sm">
+						{caseLabel}
+						{detailBits ? (
+							<span className="ml-1.5 font-normal text-muted-foreground text-xs">
+								{detailBits}
+							</span>
+						) : null}
+					</p>
+					<p className="text-muted-foreground text-xs">
+						From {payment.downlineName}
+						{payment.uplineTier
+							? ` · as ${
+									AGENT_TIER_CONFIG[payment.uplineTier as AgentTier]
+										?.displayName ?? payment.uplineTier
+								}`
+							: null}
+					</p>
+				</div>
+				<div className="text-right">
+					<p className="font-semibold text-sm tabular-nums text-emerald-700 dark:text-emerald-400">
+						{formatCurrency(payment.bonusAmount)}
+					</p>
+					<p className="text-[11px] text-muted-foreground">
+						{statusLabel(payment.status)}
+					</p>
+				</div>
+			</div>
+			<p className="mt-2 rounded-lg bg-muted/50 px-2.5 py-1.5 font-mono text-[11px] text-foreground/85 tabular-nums">
+				{formatCurrency(payment.baseAmount)} × {payment.effectiveRatePercent}% ={" "}
+				{formatCurrency(payment.bonusAmount)}
+			</p>
+			<p className="mt-1 text-[10px] text-muted-foreground">
+				Agent receivable × your effective rate on this case
+			</p>
+		</div>
+	);
 }
 
 export function LeadershipBonusWidget({
@@ -70,6 +127,19 @@ export function LeadershipBonusWidget({
 	const currentTier = (bonusSummary.currentTier || "advisor") as AgentTier;
 	const hasBonus =
 		bonusSummary.leadershipBonusRate > 0 || hasLeadershipBonus(currentTier);
+	const calculation = bonusSummary.calculation;
+	const recentPayments = Array.isArray(bonusSummary.recentPayments)
+		? bonusSummary.recentPayments
+		: [];
+	const ownRates = calculation?.ownTierRates;
+	const rateRows: Array<{ tier: AgentTier; rate: number }> = ownRates
+		? [
+				{ tier: "sales_leader", rate: ownRates.sales_leader },
+				{ tier: "team_leader", rate: ownRates.team_leader },
+				{ tier: "group_leader", rate: ownRates.group_leader },
+				{ tier: "supreme_leader", rate: ownRates.supreme_leader },
+			]
+		: [];
 
 	return (
 		<Card
@@ -88,7 +158,8 @@ export function LeadershipBonusWidget({
 							Leadership Bonus
 						</CardTitle>
 						<CardDescription className="mt-1">
-							Bonus earnings from your recruited team
+							Bonus earnings from your recruited team — see how each figure is
+							calculated
 						</CardDescription>
 					</div>
 					<TierBadge tier={currentTier} />
@@ -125,7 +196,7 @@ export function LeadershipBonusWidget({
 						trend="neutral"
 					/>
 					<InsightMetricCard
-						label="Bonus Rate"
+						label="Own-tier rate"
 						value={
 							bonusSummary.leadershipBonusRate > 0
 								? `${bonusSummary.leadershipBonusRate}%`
@@ -137,6 +208,73 @@ export function LeadershipBonusWidget({
 						trend={hasBonus ? "up" : "neutral"}
 					/>
 				</div>
+
+				{hasBonus && calculation && (
+					<div className="rounded-2xl border border-primary/20 bg-primary/5 p-4">
+						<div className="mb-3 flex items-center gap-2">
+							<span className="flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
+								<RiCalculatorLine className="size-4" />
+							</span>
+							<div>
+								<p className="font-semibold text-sm">How it is calculated</p>
+								<p className="text-muted-foreground text-xs">
+									So you can see where each bonus figure comes from
+								</p>
+							</div>
+						</div>
+						<p className="rounded-xl bg-background/80 px-3 py-2 font-medium text-sm">
+							{calculation.formula}
+						</p>
+						<p className="mt-2 text-muted-foreground text-xs leading-relaxed">
+							{calculation.explanation}
+						</p>
+						{rateRows.length > 0 && (
+							<div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+								{rateRows.map(({ tier, rate }) => (
+									<div
+										key={tier}
+										className={cn(
+											"rounded-xl border px-2.5 py-2",
+											tier === currentTier
+												? "border-primary/40 bg-primary/10"
+												: "border-border/50 bg-background/50",
+										)}
+									>
+										<p className="text-[10px] text-muted-foreground uppercase tracking-wide">
+											{AGENT_TIER_CONFIG[tier].displayName}
+										</p>
+										<p className="font-semibold text-sm tabular-nums">
+											{rate}%
+										</p>
+									</div>
+								))}
+							</div>
+						)}
+					</div>
+				)}
+
+				{recentPayments.length > 0 && (
+					<div className="space-y-3">
+						<p className="font-semibold text-sm">Recent bonuses breakdown</p>
+						<div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
+							{recentPayments.map((payment) => (
+								<PaymentRow key={payment.id} payment={payment} />
+							))}
+						</div>
+					</div>
+				)}
+
+				{hasBonus && recentPayments.length === 0 && (
+					<div className="rounded-2xl border border-dashed border-border/60 bg-muted/15 p-4 text-center">
+						<p className="text-sm text-foreground/80">
+							No leadership bonus recorded yet.
+						</p>
+						<p className="mt-1 text-muted-foreground text-xs">
+							When a downline case is verified, each bonus will show here with
+							base × rate = amount.
+						</p>
+					</div>
+				)}
 
 				{uplineInfo && (
 					<div className="rounded-2xl border border-border/50 bg-muted/20 p-4">
