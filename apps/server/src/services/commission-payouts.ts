@@ -97,7 +97,8 @@ function appendAudit(
 	return [...(existing ?? []), entry];
 }
 
-function resolveCoAgentShares(tx: TxRow): Array<{
+/** Co-broke % → Approval rows. Devots row only if leftover % after agents (not tier companyShare). */
+export function resolveCoAgentShares(tx: TxRow): Array<{
 	agentId: string | null;
 	label: string;
 	percent: number;
@@ -355,29 +356,9 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 			: nett;
 		const dealRatePct = isSecondary ? pctN : pctN;
 
-		// Secondary: tier companyShare must become a Devots row even when co-broke % sums to 100
-		// (e.g. S001001: Agent 50% + Co-agent 50% + companyShare from agent tier → 3 rows).
-		if (isSecondary) {
-			const companyShareAmt = Number(breakdown?.companyShare ?? 0);
-			const hasCompanyRow = shares.some((s) => s.isCompany);
-			if (companyShareAmt > 0.001 && !hasCompanyRow && totalCommissionBase > 0) {
-				const companyPct = round2((companyShareAmt / totalCommissionBase) * 100);
-				const caseShare = shares.find(
-					(s) =>
-						!s.isCompany &&
-						(s.agentId === tx.agentId || s.label === "Transaction agent"),
-				);
-				if (caseShare && caseShare.percent > companyPct) {
-					caseShare.percent = round2(caseShare.percent - companyPct);
-				}
-				shares.push({
-					agentId: null,
-					label: "Devots",
-					percent: companyPct,
-					isCompany: true,
-				});
-			}
-		}
+		// Devots Approval row only when co-broke leftover % remains (resolveCoAgentShares).
+		// Do NOT inject from tier companyShare when Agent+Co-agent already sum to 100%
+		// (Lily: S001001 2-agent co-broke → 2 rows, not 3).
 
 		const shareRows: ShareRow[] = [];
 		for (const share of shares) {
