@@ -109,7 +109,7 @@ const CLOSED_LEAD_STAGES = new Set<PipelineStage>([
 ]);
 
 export const SUPPORTED_HINT =
-	"I can help with Attention (why + what next, and Approve to mark overdue tasks done), Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
+	"I can help with Attention (why + what next, Approve to mark overdue tasks done or log a note on stale leads), Today, Next 3 days, Overdue, Urgent, leads by stage, cases, completed cases, commission, missing documents, and case files.";
 
 export interface AttentionDigest {
 	total: number;
@@ -120,13 +120,24 @@ export interface AttentionDigest {
 	generatedAt: string;
 }
 
-/** Phase 7: action the agent can Approve (server re-checks permissions). */
-export type AssistantProposedAction = {
-	type: "complete_lead_task";
-	label: string;
-	confirmSummary: string;
-	payload: { taskId: string };
-};
+/** Fixed template for Phase 7.1 stale-lead notes (no freeform from client). */
+export const ASSISTANT_STALE_LEAD_NOTE =
+	"Logged from Assistant: Touchpoint for a stale lead (7+ days without CRM update). Open the lead to add details.";
+
+/** Phase 7+: action the agent can Approve (server re-checks permissions). */
+export type AssistantProposedAction =
+	| {
+			type: "complete_lead_task";
+			label: string;
+			confirmSummary: string;
+			payload: { taskId: string };
+	  }
+	| {
+			type: "add_lead_note";
+			label: string;
+			confirmSummary: string;
+			payload: { prospectId: string };
+	  };
 
 export interface AssistantItem {
 	kind: "task" | "event" | "lead" | "case" | "stat" | "file";
@@ -1200,10 +1211,17 @@ async function buildNeedsAttentionAnswer(
 				const item = leadToItem(lead);
 				const days = Math.abs(malaysiaDayDiff(now, lead.updatedAt));
 				const suggestion = suggestForStaleLead(now, lead);
+				const proposedAction: AssistantProposedAction = {
+					type: "add_lead_note",
+					label: "Log note",
+					confirmSummary: `Log a touchpoint note on “${lead.name}”? This marks the lead as contacted.`,
+					payload: { prospectId: lead.id },
+				};
 				return {
 					...item,
 					timeLabel: `No update ${days}d · ${item.timeLabel}`,
 					...suggestion,
+					proposedAction,
 				};
 			}),
 		});

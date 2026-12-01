@@ -1222,6 +1222,61 @@ export async function addNoteToLeadAdmin(
 }
 
 /**
+ * Agent-facing note create (same touchpoint side effects as crm.addNote).
+ * Caller must already enforce canAgentAccessProspect / admin bypass.
+ */
+export async function addAgentProspectNote(
+	prospectId: string,
+	content: string,
+	agentId: string,
+	metadata?: Record<string, unknown>,
+) {
+	const [prospect] = await db
+		.select()
+		.from(prospects)
+		.where(eq(prospects.id, prospectId))
+		.limit(1);
+
+	if (!prospect) {
+		throw new Error("Prospect not found");
+	}
+
+	const [note] = await withProspectNotesSchemaRetry(() =>
+		db
+			.insert(prospectNotes)
+			.values({
+				prospectId,
+				content,
+				agentId,
+			})
+			.returning(),
+	);
+
+	await withPipelineStageSchemaRetry(() =>
+		db
+			.update(prospects)
+			.set({
+				lastContact: new Date(),
+				status: "active",
+				stage:
+					prospect.stage === "new_lead" ? "first_follow_up" : prospect.stage,
+				updatedAt: new Date(),
+			})
+			.where(eq(prospects.id, prospectId)),
+	);
+
+	await logActivity({
+		prospectId,
+		eventType: "note_added",
+		actorId: agentId,
+		content,
+		metadata: { noteId: note.id, ...metadata },
+	});
+
+	return { note, prospect };
+}
+
+/**
  * Admin can edit any lead note (not author-restricted).
  * Keeps matching activity-log note_added rows in sync.
  */
