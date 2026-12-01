@@ -42,6 +42,7 @@ import {
 } from "@/features/admin-transactions/segment-config";
 import { formatRequestItemLabel } from "@/features/transactions/request-items";
 import { formatAgentPickerLabel } from "@/lib/agent-display";
+import { DateTimeSecondsCell } from "@/components/date-time-seconds-cell";
 import { formatDateDMY } from "@/lib/date-format";
 import { trpc } from "@/utils/trpc";
 import {
@@ -371,7 +372,7 @@ function RequestTable({
 									{row.caseNo ?? "—"}
 								</td>
 								<td className={`${tdClass} text-muted-foreground`}>
-									{formatDate(requestDate)}
+									<DateTimeSecondsCell value={requestDate} />
 								</td>
 								<td
 									className={tdClass}
