@@ -14,7 +14,8 @@ export function HeaderActions() {
 	return (
 		<div className="ml-auto flex items-center gap-2">
 			{!isAdminPage && <TaskRemindersButton />}
-			{!isAdminPage && <AssistantButton />}
+			{/* Available on admin too — super admins should not need to switch portal */}
+			<AssistantButton />
 			{!isAdminPage && <FeedbackButton />}
 			<ModeToggle />
 			<UserDropdown />
