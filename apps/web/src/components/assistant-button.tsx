@@ -38,7 +38,10 @@ type ProposedAction = NonNullable<
 >;
 
 function proposedActionKey(action: ProposedAction): string {
-	return `${action.type}:${action.payload.taskId}`;
+	if (action.type === "complete_lead_task") {
+		return `${action.type}:${action.payload.taskId}`;
+	}
+	return `${action.type}:${action.payload.prospectId}`;
 }
 type QuickIntent =
 	| "needs_attention"
@@ -128,7 +131,7 @@ function formatClock(at: Date): string {
 
 function sourceCaption(intent: AssistantAnswer["intent"]): string {
 	if (intent === "needs_attention") {
-		return "Why · Next · Approve safe actions (overdue tasks).";
+		return "Why · Next · Approve safe actions (tasks + stale-lead notes).";
 	}
 	if (intent === "leads_by_stage") return "From your CRM leads (personal).";
 	if (
@@ -505,22 +508,29 @@ export function AssistantButton() {
 		const key = proposedActionKey(action);
 		if (executeMutation.isPending || doneKeys.has(key)) return;
 		setApprovingKey(key);
-		executeMutation.mutate(
-			{ type: action.type, taskId: action.payload.taskId },
-			{
-				onSuccess: (result) => {
-					setDoneKeys((prev) => new Set(prev).add(key));
-					toast.success(result.message);
-					void utils.assistant.attentionDigest.invalidate();
+		const input =
+			action.type === "complete_lead_task"
+				? { type: action.type, taskId: action.payload.taskId }
+				: { type: action.type, prospectId: action.payload.prospectId };
+		executeMutation.mutate(input, {
+			onSuccess: (result) => {
+				setDoneKeys((prev) => new Set(prev).add(key));
+				toast.success(result.message);
+				void utils.assistant.attentionDigest.invalidate();
+				if (action.type === "complete_lead_task") {
 					void utils.leadTasks.listMyReminders.invalidate();
 					void utils.leadTasks.listMyToday.invalidate();
-				},
-				onError: (error) => {
-					toast.error(error.message || "Could not run that action.");
-				},
-				onSettled: () => setApprovingKey(null),
+				} else {
+					void utils.crm.get.invalidate({ id: action.payload.prospectId });
+					void utils.crm.getNotes.invalidate({ id: action.payload.prospectId });
+					void utils.crm.list.invalidate();
+				}
 			},
-		);
+			onError: (error) => {
+				toast.error(error.message || "Could not run that action.");
+			},
+			onSettled: () => setApprovingKey(null),
+		});
 	};
 
 	const send = (
@@ -661,16 +671,17 @@ export function AssistantButton() {
 											attention
 										</p>
 										<p className="mt-1 text-red-700/80 text-xs dark:text-red-400/80">
-											Tap for why, next steps, and Approve on overdue tasks.
+											Tap for why, next steps, Approve on overdue tasks, and log
+											notes on stale leads.
 										</p>
 									</button>
 								) : null}
 								<div className="space-y-2 rounded-xl border border-dashed p-4 text-sm">
 									<p className="font-medium">Hi! What would you like to check?</p>
 									<p className="text-muted-foreground text-xs">
-										Tap Attention for why + next steps. Overdue tasks can be marked
-										done after you Approve. I only show records you can already see
-										in the portal.
+										Tap Attention for why + next steps. After Approve you can mark
+										overdue tasks done or log a touchpoint note on stale leads. I
+										only show records you can already see in the portal.
 									</p>
 								</div>
 							</div>

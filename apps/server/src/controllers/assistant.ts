@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
+	ASSISTANT_STALE_LEAD_NOTE,
 	buildAssistantAnswer,
 	getAttentionDigest,
 } from "../services/assistant";
@@ -9,7 +10,10 @@ import {
 	completeLeadTask,
 	getTaskProspectAgentId,
 } from "../services/lead-tasks";
-import { canAgentAccessProspect } from "../services/leads";
+import {
+	addAgentProspectNote,
+	canAgentAccessProspect,
+} from "../services/leads";
 import { isTypeSafeConfigured } from "../services/typesafe";
 import { hasAdminAccess } from "../utils/user-roles";
 import { protectedProcedure, router } from "../utils/trpc";
@@ -46,6 +50,10 @@ const executeInput = z.discriminatedUnion("type", [
 		type: z.literal("complete_lead_task"),
 		taskId: z.string().uuid(),
 	}),
+	z.object({
+		type: z.literal("add_lead_note"),
+		prospectId: z.string().uuid(),
+	}),
 ]);
 
 async function assertCanManageTask(
@@ -62,6 +70,22 @@ async function assertCanManageTask(
 		throw new TRPCError({
 			code: "FORBIDDEN",
 			message: "You can only manage tasks on leads you own or follow",
+		});
+	}
+}
+
+async function assertCanNoteProspect(
+	user: { id: string; role?: string | null; roles?: string[] | null },
+	prospectId: string,
+) {
+	if (hasAdminAccess(user)) return;
+	const allowed = await canAgentAccessProspect(prospectId, user.id, {
+		allowUnclaimedCompany: true,
+	});
+	if (!allowed) {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message: "You can only note leads you own or follow",
 		});
 	}
 }
@@ -95,7 +119,7 @@ export const assistantRouter = router({
 	}),
 
 	/**
-	 * Phase 7 guarded act: runs only after the agent Approves in the UI.
+	 * Phase 7+ guarded act: runs only after the agent Approves in the UI.
 	 * Re-checks permissions on every call; whitelist only.
 	 */
 	execute: protectedProcedure
@@ -120,6 +144,31 @@ export const assistantRouter = router({
 					message: `Marked “${task.title}” as done.`,
 					taskId: task.id,
 					prospectId: task.prospectId,
+				};
+			}
+
+			if (input.type === "add_lead_note") {
+				await assertCanNoteProspect(user, input.prospectId);
+				const { note, prospect } = await addAgentProspectNote(
+					input.prospectId,
+					ASSISTANT_STALE_LEAD_NOTE,
+					user.id,
+					{ source: "assistant_guarded_act" },
+				);
+				console.log("🤖 assistant.execute", {
+					userId: user.id,
+					type: input.type,
+					prospectId: input.prospectId,
+					noteId: note.id,
+					ok: true,
+					ms: Date.now() - startedAt,
+				});
+				return {
+					ok: true as const,
+					type: input.type,
+					message: `Logged a touchpoint note on “${prospect.name}”.`,
+					noteId: note.id,
+					prospectId: prospect.id,
 				};
 			}
 
