@@ -11,7 +11,7 @@ import {
 } from "@/features/admin-transactions/segment-config";
 import { formatRequestItemLabel } from "@/features/transactions/request-items";
 import { formatAgentPickerLabel } from "@/lib/agent-display";
-import { formatDateDMY } from "@/lib/date-format";
+import { formatDateDMY, formatDateTimeSecondsDMY } from "@/lib/date-format";
 import {
 	RiCheckLine,
 	RiCloseLine,
@@ -64,6 +64,10 @@ function formatRm(amount: string | number | null | undefined) {
 
 function formatDate(date: Date | string | null | undefined) {
 	return formatDateDMY(date);
+}
+
+function formatDateTime(date: Date | string | null | undefined) {
+	return formatDateTimeSecondsDMY(date);
 }
 
 function formatCashLoan(method?: string | null) {
@@ -150,7 +154,10 @@ function RequestDetails({ tx }: { tx: ApprovalRequestQueueTransaction }) {
 	if (category === "subsale") {
 		return (
 			<div className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-3">
-				<DetailField label="Request Date" value={formatDate(requestDate)} />
+				<DetailField
+					label="Request Date"
+					value={formatDateTime(requestDate)}
+				/>
 				<DetailField label="Address" value={prop?.address?.trim() || "—"} />
 				<DetailField
 					label="Commission Amount"
@@ -167,7 +174,10 @@ function RequestDetails({ tx }: { tx: ApprovalRequestQueueTransaction }) {
 	if (category === "rental") {
 		return (
 			<div className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
-				<DetailField label="Request Date" value={formatDate(requestDate)} />
+				<DetailField
+					label="Request Date"
+					value={formatDateTime(requestDate)}
+				/>
 				<DetailField label="Address" value={prop?.address?.trim() || "—"} />
 				<DetailField
 					label="Commission Amount"
@@ -183,7 +193,7 @@ function RequestDetails({ tx }: { tx: ApprovalRequestQueueTransaction }) {
 
 	return (
 		<div className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
-			<DetailField label="Request Date" value={formatDate(requestDate)} />
+			<DetailField label="Request Date" value={formatDateTime(requestDate)} />
 			<DetailField label="Address" value={prop?.address?.trim() || "—"} />
 			<DetailField
 				label="Commission Amount"

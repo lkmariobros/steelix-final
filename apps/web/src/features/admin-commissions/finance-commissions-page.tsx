@@ -48,7 +48,8 @@ import { MetricCard } from "@/dashboards/admin/widgets/metric-card";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { formatAgentPickerLabel } from "@/lib/agent-display";
 import { authClient } from "@/lib/auth-client";
-import { formatDateDMY } from "@/lib/date-format";
+import { DateTimeSecondsCell } from "@/components/date-time-seconds-cell";
+import { formatDateDMY, formatDateTimeSecondsDMY } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/utils/trpc";
 import {
@@ -501,7 +502,11 @@ export function FinanceCommissionsPage({
 			...items.map((r) =>
 				[
 					esc(r.caseNo ?? ""),
-					esc(formatDateDMY(r.verifiedDate ?? r.submitDate ?? r.createdAt)),
+					esc(
+						formatDateTimeSecondsDMY(
+							r.verifiedDate ?? r.submitDate ?? r.createdAt,
+						),
+					),
 					esc(
 						r.isCompanyShare
 							? r.shareLabel || r.agentName || "Devots"
@@ -798,7 +803,7 @@ export function FinanceCommissionsPage({
 															)}
 														</td>
 														<td className={cn(tdClass, "whitespace-nowrap")}>
-															{formatDateDMY(row.verifiedDate)}
+															<DateTimeSecondsCell value={row.verifiedDate} />
 														</td>
 														<td className={tdClass}>
 															{row.downlineName ?? "—"}
@@ -1123,9 +1128,11 @@ export function FinanceCommissionsPage({
 														<TableCell
 															className={cn(tdClass, "whitespace-nowrap")}
 														>
-															{formatDateDMY(
-																r.verifiedDate ?? r.submitDate ?? r.createdAt,
-															)}
+															<DateTimeSecondsCell
+																value={
+																	r.verifiedDate ?? r.submitDate ?? r.createdAt
+																}
+															/>
 														</TableCell>
 														<TableCell className={tdClass}>
 															<div className="min-w-0">

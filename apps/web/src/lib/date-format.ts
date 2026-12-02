@@ -73,6 +73,20 @@ export function formatDateTimeSecondsDMY(
 	return `${get("day")}/${get("month")}/${get("year")} ${get("hour")}:${get("minute")}:${get("second")}`;
 }
 
+/**
+ * Admin table date+time (Lily 26.11.2026 page 3 sample):
+ * 23/11/2026
+ * 21:08:02
+ */
+export function splitDateTimeSecondsDMY(
+	date: Date | string | null | undefined,
+): { date: string; time: string | null } {
+	const full = formatDateTimeSecondsDMY(date);
+	if (full === "—") return { date: "—", time: null };
+	const [d, t] = full.split(" ");
+	return { date: d ?? full, time: t ?? null };
+}
+
 /** Value for `<input type="date" />` (YYYY-MM-DD). */
 export function toDateInputValue(
 	date: Date | string | null | undefined,
