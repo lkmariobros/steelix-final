@@ -223,11 +223,10 @@ export function SchemeFormDialog({
 				<DialogHeader className="border-b px-6 py-4 text-left">
 					<DialogTitle>{isEdit ? "Edit scheme" : "New scheme"}</DialogTitle>
 					<DialogDescription>
-						Primary market: set <strong>Commission %</strong> (agent receives
-						100% of scheme net) and project-related{" "}
-						<strong>4 upline override %</strong> layers (paid separately; not
-						deducted from agent). Leadership bonus still uses this scheme&apos;s
-						agent receivable × the agent tier leadership %.
+						Primary market: set 						<strong>Commission %</strong> (agent receives
+						100% of scheme net). Upline payouts come only from the leadership
+						ladder, set by Super Admin. Block-scheme override layers were retired
+						on 3 Dec 2026.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -290,9 +289,7 @@ export function SchemeFormDialog({
 						<div>
 							<p className="font-medium text-sm">Commission rate tiers</p>
 							<p className="text-muted-foreground text-xs">
-								Commission % plus 4 override layers (Immediate Upline, Team
-								Manager, Group Manager, Director) — paid separately, not deducted
-								from agent.
+								Commission % only. Upline payouts come from the leadership ladder.
 							</p>
 						</div>
 						<Button
@@ -358,40 +355,6 @@ export function SchemeFormDialog({
 												)
 											}
 										/>
-									</div>
-									<div className="col-span-2 rounded-md border bg-background/60 p-3">
-										<p className="mb-2 font-medium text-sm">
-											Upline override % (paid separately; not deducted from agent)
-										</p>
-										<div className="grid grid-cols-2 gap-3">
-											{(
-												[
-													[
-														"immediateUplineOverridePercent",
-														"1. Immediate Upline",
-													],
-													["teamManagerOverridePercent", "2. Team Manager"],
-													["groupManagerOverridePercent", "3. Group Manager"],
-													["directorOverridePercent", "4. Director"],
-												] as const
-											).map(([field, label]) => (
-												<div key={field} className="space-y-1.5">
-													<Label>{label}</Label>
-													<Input
-														value={t[field]}
-														onChange={(e) =>
-															setTiers((p) =>
-																p.map((x, i) =>
-																	i === idx
-																		? { ...x, [field]: e.target.value }
-																		: x,
-																),
-															)
-														}
-													/>
-												</div>
-											))}
-										</div>
 									</div>
 									<div className="space-y-1.5">
 										<Label>Active</Label>
