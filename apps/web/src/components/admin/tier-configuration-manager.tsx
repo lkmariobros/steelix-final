@@ -19,12 +19,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { TierBadge } from "@/components/agent-tier/tier-badge"
+import { LeadershipLadderRatesCard } from "@/components/admin/leadership-ladder-rates-card"
+import { useUserRole } from "@/contexts/user-role-context"
 import { TIER_ORDER, TIER_COLORS, type AgentTier } from "@/lib/agent-tier-config"
 import { formatDateDMY } from "@/lib/date-format"
 import { RiEditLine, RiLoader4Line, RiCheckLine, RiHistoryLine } from "@remixicon/react"
 import { toast } from "sonner"
 
 export function TierConfigurationManager() {
+  const { isSuperAdmin } = useUserRole()
   const [editingTier, setEditingTier] = useState<AgentTier | null>(null)
   const [editForm, setEditForm] = useState({
     commissionSplit: 0,
@@ -54,7 +57,7 @@ export function TierConfigurationManager() {
     if (config) {
       setEditForm({
         commissionSplit: config.commissionSplit,
-        leadershipBonusRate: config.leadershipBonusRate,
+        leadershipBonusRate: Number(config.leadershipBonusRate ?? 0),
         monthlySales: (config.requirements as { monthlySales: number })?.monthlySales || 0,
         teamMembers: (config.requirements as { teamMembers: number })?.teamMembers || 0,
         displayName: config.displayName,
@@ -103,6 +106,8 @@ export function TierConfigurationManager() {
 
   return (
     <div className="space-y-6">
+      <LeadershipLadderRatesCard />
+
       <Alert>
         <AlertDescription>
           Secondary market settings: tier commission splits, leadership bonuses, and
@@ -130,7 +135,7 @@ export function TierConfigurationManager() {
                     <CardDescription>{config.description}</CardDescription>
                   </div>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => handleEdit(tier)}>
+                <Button variant="outline" size="sm" disabled={!isSuperAdmin} onClick={() => handleEdit(tier)}>
                   <RiEditLine className="h-4 w-4 mr-1" /> Edit
                 </Button>
               </CardHeader>
@@ -143,7 +148,7 @@ export function TierConfigurationManager() {
                   <div className="rounded-lg border bg-blue-50 dark:bg-blue-900/20 p-3">
                     <p className="text-sm text-muted-foreground">Leadership Bonus</p>
                     <p className="text-2xl font-bold text-blue-600">
-                      {config.leadershipBonusRate > 0 ? `+${config.leadershipBonusRate}%` : "—"}
+                      {Number(config.leadershipBonusRate ?? 0) > 0 ? `+${Number(config.leadershipBonusRate)}%` : "—"}
                     </p>
                   </div>
                   <div className="rounded-lg border p-3">

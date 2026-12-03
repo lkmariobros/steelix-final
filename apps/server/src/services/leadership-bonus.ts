@@ -49,7 +49,7 @@ export {
 };
 
 /** Ranks whose % the admin enters: Sales Leader, Group Leader, Supreme Leader, Director. */
-const RATE_TIERS = [
+export const LEADERSHIP_RATE_TIERS = [
 	"sales_leader",
 	"group_leader",
 	"supreme_leader",
@@ -153,7 +153,7 @@ export async function loadOwnTierPercents(): Promise<number[]> {
 			isActive: tierCommissionConfig.isActive,
 		})
 		.from(tierCommissionConfig)
-		.where(inArray(tierCommissionConfig.tier, [...RATE_TIERS]));
+		.where(inArray(tierCommissionConfig.tier, [...LEADERSHIP_RATE_TIERS]));
 
 	const byTier = new Map<string, number>();
 	for (const r of rows) {
@@ -161,7 +161,7 @@ export async function loadOwnTierPercents(): Promise<number[]> {
 		byTier.set(r.tier, Number(r.rate));
 	}
 
-	return RATE_TIERS.map((tier) => {
+	return LEADERSHIP_RATE_TIERS.map((tier) => {
 		const value = byTier.get(tier);
 		if (value === undefined || !Number.isFinite(value) || value < 0) {
 			throw new LeadershipRatesMissingError(

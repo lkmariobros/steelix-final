@@ -15,6 +15,7 @@ import {
 } from "../models/auth";
 import { transactions } from "../models/transactions";
 import { ensurePayoutsForApprovedTransaction } from "../services/commission-payouts";
+import { LEADERSHIP_RATE_TIERS } from "../services/leadership-bonus";
 import { addTransactionMessage } from "../services/transaction-messages";
 import {
 	ensurePortalRecordLogTable,
@@ -756,7 +757,8 @@ export const adminRouter = router({
 				id: null,
 				tier: tier as AgentTier,
 				commissionSplit: config.commissionSplit,
-				leadershipBonusRate: config.leadershipBonusRate,
+				// No default leadership rate: shown as "not set" until Super Admin enters it.
+				leadershipBonusRate: null,
 				requirements: config.requirements,
 				displayName: config.displayName,
 				description: config.description,
@@ -772,6 +774,133 @@ export const adminRouter = router({
 			isDefault: false,
 		}));
 	}),
+
+	// Leadership ladder rates: four open % fields (Super Admin edits). No defaults.
+	// null = not entered yet; payouts are blocked until all four are set.
+	getLeadershipLadderRates: adminProcedure.query(async () => {
+		const rows = await db
+			.select({
+				tier: tierCommissionConfig.tier,
+				rate: tierCommissionConfig.leadershipBonusRate,
+				isActive: tierCommissionConfig.isActive,
+				updatedAt: tierCommissionConfig.updatedAt,
+			})
+			.from(tierCommissionConfig)
+			.where(inArray(tierCommissionConfig.tier, [...LEADERSHIP_RATE_TIERS]));
+
+		return LEADERSHIP_RATE_TIERS.map((tier) => {
+			const row = rows.find((r) => r.tier === tier && r.isActive);
+			return {
+				tier,
+				rate: row ? Number(row.rate) : null,
+				updatedAt: row?.updatedAt ?? null,
+			};
+		});
+	}),
+
+	// Set the four ladder rates together (Super Admin only). Audited per changed rank.
+	updateLeadershipLadderRates: superAdminProcedure
+		.input(
+			z.object({
+				rates: z.object({
+					sales_leader: z.number().min(0).max(100),
+					group_leader: z.number().min(0).max(100),
+					supreme_leader: z.number().min(0).max(100),
+					director: z.number().min(0).max(100),
+				}),
+				changeReason: z.string().min(1, "Change reason is required"),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			const actorId = ctx.session.user.id;
+			let changed = 0;
+
+			await db.transaction(async (tx) => {
+				for (const tier of LEADERSHIP_RATE_TIERS) {
+					const newRate = input.rates[tier].toFixed(4);
+					const [existing] = await tx
+						.select()
+						.from(tierCommissionConfig)
+						.where(eq(tierCommissionConfig.tier, tier))
+						.limit(1);
+
+					if (existing) {
+						if (existing.isActive && existing.leadershipBonusRate === newRate) {
+							continue;
+						}
+						await tx
+							.update(tierCommissionConfig)
+							.set({
+								leadershipBonusRate: newRate,
+								isActive: true,
+								updatedBy: actorId,
+								updatedAt: new Date(),
+							})
+							.where(eq(tierCommissionConfig.id, existing.id));
+						await tx.insert(tierConfigChangeLog).values({
+							configId: existing.id,
+							tier,
+							changeType: "update",
+							oldValues: JSON.stringify({
+								leadershipBonusRate: existing.leadershipBonusRate,
+								isActive: existing.isActive,
+							}),
+							newValues: JSON.stringify({
+								leadershipBonusRate: newRate,
+								isActive: true,
+							}),
+							changedBy: actorId,
+							changeReason: input.changeReason,
+						});
+					} else {
+						// Row missing: create it. Split/requirements/name are the existing
+						// tier placeholders; only the leadership rate is admin-entered.
+						const base = AGENT_TIER_CONFIG[tier];
+						const [inserted] = await tx
+							.insert(tierCommissionConfig)
+							.values({
+								tier,
+								commissionSplit: base.commissionSplit,
+								leadershipBonusRate: newRate,
+								requirements: base.requirements,
+								displayName: base.displayName,
+								description: base.description,
+								isActive: true,
+								createdBy: actorId,
+								updatedBy: actorId,
+							})
+							.returning();
+						await tx.insert(tierConfigChangeLog).values({
+							configId: inserted.id,
+							tier,
+							changeType: "create",
+							oldValues: null,
+							newValues: JSON.stringify({ leadershipBonusRate: newRate }),
+							changedBy: actorId,
+							changeReason: input.changeReason,
+						});
+					}
+					changed += 1;
+				}
+			});
+
+			void writeRecordLog({
+				category: "configuration",
+				action: "leadership_ladder_rates_update",
+				summary: "Updated leadership ladder rates",
+				actorId,
+				actorRole: getPrimaryRole({
+					role: (ctx.session.user as { role?: string }).role,
+					roles: (ctx.session.user as { roles?: string[] }).roles,
+				}),
+				entityType: "tier_config",
+				entityId: "leadership_ladder",
+				detail: input.changeReason,
+				metadata: { rates: input.rates, ranksWritten: changed },
+			});
+
+			return { ok: true as const };
+		}),
 
 	// Update tier configuration (rates are Super Admin only: sensitive, board-level)
 	updateTierConfiguration: superAdminProcedure
