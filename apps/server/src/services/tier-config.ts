@@ -36,7 +36,7 @@ export async function resolveTierConfig(
 		};
 		return {
 			commissionSplit: row.commissionSplit,
-			leadershipBonusRate: row.leadershipBonusRate,
+			leadershipBonusRate: Number(row.leadershipBonusRate),
 			requirements: req,
 			displayName: row.displayName,
 			description: row.description ?? "",

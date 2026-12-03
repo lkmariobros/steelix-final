@@ -32,7 +32,12 @@ import {
 	CANONICAL_TRANSACTION_STATUSES,
 	dbStatusesForCanonicalFilter,
 } from "../utils/transaction-status";
-import { adminProcedure, protectedProcedure, router } from "../utils/trpc";
+import {
+	adminProcedure,
+	protectedProcedure,
+	router,
+	superAdminProcedure,
+} from "../utils/trpc";
 import {
 	getEffectiveRoles,
 	getPrimaryRole,
@@ -768,8 +773,8 @@ export const adminRouter = router({
 		}));
 	}),
 
-	// Update tier configuration
-	updateTierConfiguration: adminProcedure
+	// Update tier configuration (rates are Super Admin only: sensitive, board-level)
+	updateTierConfiguration: superAdminProcedure
 		.input(
 			z.object({
 				tier: agentTierSchema,
@@ -785,7 +790,12 @@ export const adminRouter = router({
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const { tier, changeReason, ...configData } = input;
+			const { tier, changeReason, ...rawConfig } = input;
+			// Rates are stored as decimal strings (e.g. "2.5000")
+			const configData = {
+				...rawConfig,
+				leadershipBonusRate: rawConfig.leadershipBonusRate.toFixed(4),
+			};
 
 			// Check if config exists
 			const [existingConfig] = await db

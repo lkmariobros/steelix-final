@@ -465,7 +465,7 @@ export async function createLeadershipBonusPayment(
 			uplineTier,
 			originalCommissionAmount: originalCommissionAmount.toFixed(2),
 			companyShareAmount: companyShareAmount.toFixed(2),
-			leadershipBonusRate,
+			leadershipBonusRate: leadershipBonusRate.toFixed(4),
 			leadershipBonusAmount: leadershipBonusAmount.toFixed(2),
 			status: "pending",
 		})

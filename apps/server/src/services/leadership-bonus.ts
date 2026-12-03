@@ -1,45 +1,73 @@
 /**
- * Leadership bonus — Elson rules (9 Nov 2026 + confirmed 10 Nov 2026).
+ * Leadership bonus — revamped ladder (agreed with L and Elson, 3 Dec 2026).
  *
- * Base: agent receivable commission on the case.
- * Rates: per-tier own rates from admin config (year-to-year editable).
- * Allocation: seller → direct upline chain; each person claims unclaimed tiers
- * up to their rank (cumulative ceilings). Each tier once per case.
- * Rounding: nearest sen, half-up.
- * Timing: record on admin verify/approval (same path as commission payouts).
- * Revoke: cancel pending/paid leadership bonus rows for the case.
+ * Rules (pure, unit-tested) live in leadership-ladder.ts.
+ * This file loads data and saves payout snapshots.
+ *
+ * - Ladder: Advisor -> Sales Leader -> Group Leader -> Supreme Leader -> Director.
+ * - Rates: admin-entered per rank (Super Admin only). No defaults, no effective date, no timelock.
+ * - Base: each closing agent's own commission share. Co-broke runs one chain per closer.
+ * - Rank and active status: taken at the case completion date (tx.convertedAt).
+ * - Saved snapshot per payout: case, person, rank, % applied, amount, approvedAt.
+ *   Approved and paid rows are never recalculated.
  */
 import { and, eq, inArray, ne } from "drizzle-orm";
 import {
 	type AgentTier,
+	agentStatusHistory,
+	agentTierHistory,
 	leadershipBonusPayments,
+	tierCommissionConfig,
 	user,
 } from "../models/auth";
 import type { transactions } from "../models/transactions";
 import { db } from "../utils/db";
-import { resolveTierConfig } from "./tier-config";
+import {
+	type HistoryChange,
+	type LadderChainNode,
+	type LadderResult,
+	LEADERSHIP_RANK_ORDER,
+	LeadershipRatesMissingError,
+	allocateLadder,
+	buildLadderCumulative,
+	isRecalculable,
+	ladderRank,
+	rmToSen,
+	roundToSen,
+	senToRm,
+	valueAtDate,
+} from "./leadership-ladder";
 
 type TxRow = typeof transactions.$inferSelect;
 
-export const LEADERSHIP_RANK_ORDER: AgentTier[] = [
-	"advisor",
+export {
+	LEADERSHIP_RANK_ORDER,
+	buildLadderCumulative as buildCumulativePercents,
+	roundToSen,
+	rmToSen,
+	senToRm,
+};
+
+/** Ranks whose % the admin enters: Sales Leader, Group Leader, Supreme Leader, Director. */
+const RATE_TIERS = [
 	"sales_leader",
-	"team_leader",
 	"group_leader",
 	"supreme_leader",
-];
+	"director",
+] as const;
 
 export type LeadershipChainNode = {
 	agentId: string;
-	tier: AgentTier;
+	tier: string;
 	rank: number;
+	active: boolean;
 };
 
 export type LeadershipAllocation = {
 	agentId: string;
-	tier: AgentTier;
+	tier: string;
 	rank: number;
-	/** Effective % of base this person receives (e.g. 14 for SL+TL). */
+	/** Percent of base this person receives in this step (e.g. 2 for Group Leader step). */
 	effectiveRatePercent: number;
 	amountSen: number;
 	amountRm: number;
@@ -50,7 +78,7 @@ export type LeadershipAllocation = {
 export type LeadershipCalculationResult = {
 	baseSen: number;
 	baseRm: number;
-	/** Own-tier rates in % for ranks 1..4 (SL, TL, GL, SU). */
+	/** Admin-entered % for ranks 1..4: [Sales Leader, Group Leader, Supreme Leader, Director]. */
 	ownTierPercents: number[];
 	/** Cumulative ceilings in % for ranks 0..4. */
 	cumulativePercents: number[];
@@ -59,146 +87,99 @@ export type LeadershipCalculationResult = {
 	unclaimedSen: number;
 };
 
-/** Half-up to nearest integer sen (non-negative). */
-export function roundToSen(value: number): number {
-	if (!Number.isFinite(value) || value <= 0) return 0;
-	return Math.round(value);
+/** Rank as an index into the ladder. Throws on unknown tiers (e.g. legacy). */
+export function tierRank(tier: string | null | undefined): number {
+	return ladderRank(tier);
 }
 
-export function rmToSen(rm: number): number {
-	if (!Number.isFinite(rm) || rm <= 0) return 0;
-	return roundToSen(rm * 100);
-}
-
-export function senToRm(sen: number): number {
-	return Math.round(sen) / 100;
-}
-
-export function tierRank(tier: AgentTier | string | null | undefined): number {
-	const idx = LEADERSHIP_RANK_ORDER.indexOf(
-		(tier ?? "advisor") as AgentTier,
-	);
-	return idx >= 0 ? idx : 0;
-}
-
-/**
- * Build cumulative % ceilings from own-tier rates.
- * ownTierPercents[0]=SL, [1]=TL, [2]=GL, [3]=SU
- * returns length 5: [0, SL, SL+TL, …]
- */
-export function buildCumulativePercents(ownTierPercents: number[]): number[] {
-	const own = [
-		Number(ownTierPercents[0]) || 0,
-		Number(ownTierPercents[1]) || 0,
-		Number(ownTierPercents[2]) || 0,
-		Number(ownTierPercents[3]) || 0,
-	];
-	const out = [0];
-	let sum = 0;
-	for (const p of own) {
-		sum += p;
-		out.push(sum);
-	}
-	return out;
+/** Map the pure ladder result to the shape the rest of the app reads. */
+function toLegacyResult(
+	res: LadderResult,
+	ownTierPercents: number[],
+): LeadershipCalculationResult {
+	let highest = 0;
+	const allocations: LeadershipAllocation[] = res.allocations.map((a) => {
+		const from = highest;
+		if (a.skipped === null) highest = a.rank;
+		return {
+			agentId: a.agentId,
+			tier: a.tier,
+			rank: a.rank,
+			effectiveRatePercent: a.effectivePercent,
+			amountSen: a.amountSen,
+			amountRm: a.amountRm,
+			claimedFromRank: a.skipped === null ? from : highest,
+			claimedToRank: highest,
+		};
+	});
+	return {
+		baseSen: res.baseSen,
+		baseRm: res.baseRm,
+		ownTierPercents: [...ownTierPercents],
+		cumulativePercents: res.cumulativePercents,
+		allocations,
+		allocatedSen: res.allocatedSen,
+		unclaimedSen: res.unallocatedSen,
+	};
 }
 
 /**
- * Pure allocation over an ordered chain (seller first).
- * Matches Elson guide: current rate = max(0, cum[rank] - cum[highestClaimed]).
+ * Pure allocation over an ordered chain (closing agent first).
+ * ownTierPercents = admin %: [Sales Leader, Group Leader, Supreme Leader, Director].
  */
 export function allocateLeadershipBonus(
 	baseRm: number,
-	chain: Array<{ agentId: string; tier: AgentTier }>,
+	chain: Array<{ agentId: string; tier: string; active?: boolean }>,
 	ownTierPercents: number[],
 ): LeadershipCalculationResult {
-	const baseSen = rmToSen(baseRm);
-	const cumulativePercents = buildCumulativePercents(ownTierPercents);
-	const cumulativeBps = cumulativePercents.map((p) => roundToSen(p * 100));
-
-	const targetSen = (rank: number) => {
-		const r = Math.max(0, Math.min(4, rank));
-		if (baseSen <= 0) return 0;
-		return roundToSen((baseSen * cumulativeBps[r]) / 10_000);
-	};
-
-	const allocations: LeadershipAllocation[] = [];
-	let highest = 0;
-
-	for (const node of chain) {
-		const rank = tierRank(node.tier);
-		if (rank <= highest) {
-			allocations.push({
-				agentId: node.agentId,
-				tier: node.tier,
-				rank,
-				effectiveRatePercent: 0,
-				amountSen: 0,
-				amountRm: 0,
-				claimedFromRank: highest,
-				claimedToRank: highest,
-			});
-			continue;
-		}
-
-		const amountSen = targetSen(rank) - targetSen(highest);
-		const claimedFrom = highest;
-		const effectiveRatePercent =
-			Math.round((cumulativePercents[rank] - cumulativePercents[highest]) * 100) /
-			100;
-
-		allocations.push({
-			agentId: node.agentId,
-			tier: node.tier,
-			rank,
-			effectiveRatePercent,
-			amountSen,
-			amountRm: senToRm(amountSen),
-			claimedFromRank: claimedFrom,
-			claimedToRank: rank,
-		});
-		highest = rank;
-	}
-
-	const allocatedSen = targetSen(highest);
-	const unclaimedSen = targetSen(4) - allocatedSen;
-
-	return {
-		baseSen,
-		baseRm: senToRm(baseSen),
-		ownTierPercents: [
-			Number(ownTierPercents[0]) || 0,
-			Number(ownTierPercents[1]) || 0,
-			Number(ownTierPercents[2]) || 0,
-			Number(ownTierPercents[3]) || 0,
-		],
-		cumulativePercents,
-		allocations,
-		allocatedSen,
-		unclaimedSen,
-	};
-}
-
-/** Load own-tier % from admin config (flexible year to year). */
-export async function loadOwnTierPercents(): Promise<number[]> {
-	const tiers: AgentTier[] = [
-		"sales_leader",
-		"team_leader",
-		"group_leader",
-		"supreme_leader",
-	];
-	const rates: number[] = [];
-	for (const t of tiers) {
-		const cfg = await resolveTierConfig(t);
-		rates.push(Number(cfg.leadershipBonusRate) || 0);
-	}
-	return rates;
+	const nodes: LadderChainNode[] = chain.map((c) => ({
+		agentId: c.agentId,
+		tier: c.tier,
+		active: c.active ?? true,
+	}));
+	const res = allocateLadder(baseRm, nodes, ownTierPercents);
+	return toLegacyResult(res, ownTierPercents);
 }
 
 /**
- * Walk seller → recruiter → … (direct chain only). Detects cycles.
+ * Admin-entered rates for the four ranks. Throws if any is missing or inactive.
+ * There is no fallback: a payout must never use wrong or old numbers.
+ */
+export async function loadOwnTierPercents(): Promise<number[]> {
+	const rows = await db
+		.select({
+			tier: tierCommissionConfig.tier,
+			rate: tierCommissionConfig.leadershipBonusRate,
+			isActive: tierCommissionConfig.isActive,
+		})
+		.from(tierCommissionConfig)
+		.where(inArray(tierCommissionConfig.tier, [...RATE_TIERS]));
+
+	const byTier = new Map<string, number>();
+	for (const r of rows) {
+		if (!r.isActive) continue;
+		byTier.set(r.tier, Number(r.rate));
+	}
+
+	return RATE_TIERS.map((tier) => {
+		const value = byTier.get(tier);
+		if (value === undefined || !Number.isFinite(value) || value < 0) {
+			throw new LeadershipRatesMissingError(
+				`Leadership rate for ${tier} is not set. Super Admin must enter it.`,
+			);
+		}
+		return value;
+	});
+}
+
+/**
+ * Walk closing agent -> recruiter -> ... (direct chain only).
+ * Rank and active status are read as of `asOf` (case completion date).
+ * Detects cycles.
  */
 export async function getLeadershipChain(
 	sellerAgentId: string,
+	asOf: Date = new Date(),
 ): Promise<LeadershipChainNode[]> {
 	const chain: LeadershipChainNode[] = [];
 	const seen = new Set<string>();
@@ -216,6 +197,7 @@ export async function getLeadershipChain(
 			.select({
 				id: user.id,
 				agentTier: user.agentTier,
+				agentStatus: user.agentStatus,
 				recruitedBy: user.recruitedBy,
 			})
 			.from(user)
@@ -226,11 +208,43 @@ export async function getLeadershipChain(
 			throw new Error(`Leadership hierarchy lookup failed for ${currentId}`);
 		}
 
-		const tier = (row.agentTier ?? "advisor") as AgentTier;
+		const tierRows = await db
+			.select({
+				previousTier: agentTierHistory.previousTier,
+				newTier: agentTierHistory.newTier,
+				effectiveDate: agentTierHistory.effectiveDate,
+			})
+			.from(agentTierHistory)
+			.where(eq(agentTierHistory.agentId, row.id));
+
+		const statusRows = await db
+			.select({
+				previousStatus: agentStatusHistory.previousStatus,
+				newStatus: agentStatusHistory.newStatus,
+				effectiveDate: agentStatusHistory.effectiveDate,
+			})
+			.from(agentStatusHistory)
+			.where(eq(agentStatusHistory.agentId, row.id));
+
+		const tierChanges: HistoryChange<string>[] = tierRows.map((r) => ({
+			previous: r.previousTier ?? null,
+			next: r.newTier,
+			effectiveDate: r.effectiveDate,
+		}));
+		const statusChanges: HistoryChange<string>[] = statusRows.map((r) => ({
+			previous: r.previousStatus ?? null,
+			next: r.newStatus,
+			effectiveDate: r.effectiveDate,
+		}));
+
+		const tier = valueAtDate(tierChanges, asOf, row.agentTier ?? "advisor");
+		const status = valueAtDate(statusChanges, asOf, row.agentStatus ?? "pending_approval");
+
 		chain.push({
 			agentId: row.id,
 			tier,
-			rank: tierRank(tier),
+			rank: ladderRank(tier),
+			active: status === "active",
 		});
 
 		currentId = row.recruitedBy ?? null;
@@ -279,23 +293,24 @@ export function resolveAgentReceivableCommission(
 export async function calculateLeadershipBonusForSeller(
 	sellerAgentId: string,
 	agentReceivableRm: number,
+	asOf: Date = new Date(),
 ): Promise<LeadershipCalculationResult> {
 	const [ownTierPercents, chain] = await Promise.all([
 		loadOwnTierPercents(),
-		getLeadershipChain(sellerAgentId),
+		getLeadershipChain(sellerAgentId, asOf),
 	]);
 	return allocateLeadershipBonus(
 		agentReceivableRm,
-		chain.map((n) => ({ agentId: n.agentId, tier: n.tier })),
+		chain.map((n) => ({ agentId: n.agentId, tier: n.tier, active: n.active })),
 		ownTierPercents,
 	);
 }
 
 /**
  * Record leadership bonus for a verified/approved case.
- * - Paid rows are never changed.
- * - Pending-only rows are replaced so Primary can follow the latest scheme + tier rules.
- * - Creates one payment row per positive recipient.
+ * - Approved and paid rows are never changed (see isRecalculable).
+ * - Pending rows are replaced so they follow the current rates and ranks.
+ * - Each saved row stores the % applied, rank at completion, and amount.
  */
 export async function recordLeadershipBonusForTransaction(
 	tx: TxRow,
@@ -327,9 +342,7 @@ export async function recordLeadershipBonusForTransaction(
 			),
 		);
 
-	const hasLocked = existing.some(
-		(r) => r.status === "paid" || r.status === "approved",
-	);
+	const hasLocked = existing.some((r) => !isRecalculable(r.status));
 	if (hasLocked) return null;
 
 	if (existing.length > 0) {
@@ -356,7 +369,9 @@ export async function recordLeadershipBonusForTransaction(
 	});
 	if (baseRm <= 0) return null;
 
-	const result = await calculateLeadershipBonusForSeller(tx.agentId, baseRm);
+	// Rank and active status at the case completion date (converted), else now.
+	const asOf = tx.convertedAt ?? new Date();
+	const result = await calculateLeadershipBonusForSeller(tx.agentId, baseRm, asOf);
 	const positive = result.allocations.filter((a) => a.amountSen > 0);
 	if (positive.length === 0) return result;
 
@@ -365,11 +380,10 @@ export async function recordLeadershipBonusForTransaction(
 			transactionId: tx.id,
 			downlineAgentId: tx.agentId,
 			uplineAgentId: alloc.agentId,
-			uplineTier: alloc.tier,
-			// original = agent receivable base; companyShare column stores the same base snapshot
+			uplineTier: alloc.tier as AgentTier,
 			originalCommissionAmount: result.baseRm.toFixed(2),
 			companyShareAmount: result.baseRm.toFixed(2),
-			leadershipBonusRate: Math.round(alloc.effectiveRatePercent),
+			leadershipBonusRate: alloc.effectiveRatePercent.toFixed(4),
 			leadershipBonusAmount: alloc.amountRm.toFixed(2),
 			status: "pending",
 			paidAmount: "0",

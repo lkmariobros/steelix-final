@@ -20,7 +20,7 @@
 export const LEADERSHIP_RANK_ORDER = [
 	"advisor",
 	"sales_leader",
-	"team_leader",
+	"group_leader",
 	"supreme_leader",
 	"director",
 ] as const;
@@ -29,7 +29,7 @@ export type LadderTier = (typeof LEADERSHIP_RANK_ORDER)[number];
 
 export const LADDER_TOP_RANK = LEADERSHIP_RANK_ORDER.length - 1;
 
-/** Admin-entered %: [Sales Leader, Team Leader, Supreme Leader, Director]. */
+/** Admin-entered %: [Sales Leader, Group Leader, Supreme Leader, Director] (ranks 1..4). */
 export type LadderRates = readonly [number, number, number, number];
 
 export type LadderChainNode = {
@@ -60,6 +60,41 @@ export type LadderResult = {
 	unallocatedSen: number;
 	stoppedAtDirector: boolean;
 };
+
+export type HistoryChange<T> = {
+	previous: T | null;
+	next: T;
+	effectiveDate: Date;
+};
+
+/**
+ * Value on a given date, from change history.
+ * - Latest change on or before `asOf` -> its `next` value.
+ * - `asOf` is before the first recorded change -> that change's `previous` value.
+ * - No history at all -> `current` (cases before history started use today's value, as agreed).
+ */
+export function valueAtDate<T>(
+	changes: ReadonlyArray<HistoryChange<T>>,
+	asOf: Date,
+	current: T,
+): T {
+	if (changes.length === 0) return current;
+	const sorted = [...changes].sort(
+		(a, b) => a.effectiveDate.getTime() - b.effectiveDate.getTime(),
+	);
+	let latestBefore: HistoryChange<T> | null = null;
+	for (const c of sorted) {
+		if (c.effectiveDate.getTime() <= asOf.getTime()) latestBefore = c;
+	}
+	if (latestBefore) return latestBefore.next;
+	const first = sorted[0]!;
+	return first.previous ?? current;
+}
+
+/** Only unpaid, unapproved rows may be recalculated. Approved and paid rows are frozen. */
+export function isRecalculable(status: string): boolean {
+	return status === "pending";
+}
 
 export class LeadershipRatesMissingError extends Error {
 	constructor(message: string) {

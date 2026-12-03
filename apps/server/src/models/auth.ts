@@ -19,6 +19,7 @@ export const agentTierEnum = pgEnum("agent_tier", [
 	"team_leader",
 	"group_leader",
 	"supreme_leader",
+	"director",
 ]);
 
 // Agent lifecycle status (separate from isActive toggle)
@@ -141,6 +142,19 @@ export const user = pgTable(
 	}),
 );
 
+// Agent status history: active status on a given date (case completion date)
+export const agentStatusHistory = pgTable("agent_status_history", {
+	id: uuid("id").primaryKey().defaultRandom(),
+	agentId: text("agent_id")
+		.notNull()
+		.references(() => user.id, { onDelete: "cascade" }),
+	previousStatus: text("previous_status"),
+	newStatus: text("new_status").notNull(),
+	effectiveDate: timestamp("effective_date").defaultNow().notNull(),
+	changedBy: text("changed_by").references(() => user.id),
+	createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // Agent tier history for audit trail and compliance
 export const agentTierHistory = pgTable("agent_tier_history", {
 	id: uuid("id").primaryKey().defaultRandom(),
@@ -227,7 +241,12 @@ export const tierCommissionConfig = pgTable(
 		tier: agentTierEnum("tier").notNull().unique(),
 		commissionSplit: integer("commission_split").notNull(), // Agent's percentage (e.g., 70 = 70%)
 		// Own-tier leadership rate (%) — cumulative chain uses these (admin-editable yearly)
-		leadershipBonusRate: integer("leadership_bonus_rate").notNull().default(0),
+		leadershipBonusRate: decimal("leadership_bonus_rate", {
+			precision: 7,
+			scale: 4,
+		})
+			.notNull()
+			.default("0"),
 		requirements: jsonb("requirements")
 			.$type<{
 				monthlySales: number;
@@ -277,7 +296,11 @@ export const leadershipBonusPayments = pgTable(
 			precision: 15,
 			scale: 2,
 		}).notNull(),
-		leadershipBonusRate: integer("leadership_bonus_rate").notNull(), // Percentage applied
+		leadershipBonusRate: decimal("leadership_bonus_rate", {
+			precision: 7,
+			scale: 4,
+		}).notNull(), // Percentage applied (frozen at approval)
+		approvedAt: timestamp("approved_at"),
 		leadershipBonusAmount: decimal("leadership_bonus_amount", {
 			precision: 15,
 			scale: 2,
@@ -351,6 +374,7 @@ export const agentTierSchema = z.enum([
 	"team_leader",
 	"group_leader",
 	"supreme_leader",
+	"director",
 ]);
 
 export const agentTierHistorySchema = z.object({
@@ -573,5 +597,15 @@ export const AGENT_TIER_CONFIG = {
 		},
 		displayName: "Supreme Leader",
 		description: "20+ direct recruits",
+	},
+	director: {
+		commissionSplit: 90,
+		leadershipBonusRate: 0,
+		requirements: {
+			monthlySales: 0,
+			teamMembers: 0,
+		},
+		displayName: "Director",
+		description: "Top of the leadership ladder",
 	},
 } as const;
