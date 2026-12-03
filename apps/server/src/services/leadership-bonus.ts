@@ -328,6 +328,10 @@ export async function recordLeadershipBonusForTransaction(
 	const marketType = breakdown?.marketType ?? tx.marketType ?? undefined;
 	if (marketType === "secondary") return null;
 
+	// Hold until converted: rank and status are taken at the completion date,
+	// which only exists once the case is converted (agreed 3 Dec 2026).
+	if (!tx.convertedAt) return null;
+
 	const existing = await db
 		.select({
 			id: leadershipBonusPayments.id,

@@ -125,7 +125,20 @@ function sameList(a: number[], b: number[]) {
 	} catch (e) {
 		threw = e instanceof LeadershipRatesMissingError;
 	}
-	check("missing admin rate throws", threw);
+	// Verified (not converted) primary case: no completion date -> no leadership bonus yet.
+{
+	const { recordLeadershipBonusForTransaction } = await import("../src/services/leadership-bonus");
+	const fakeVerified = {
+		id: "00000000-0000-0000-0000-000000000001",
+		agentId: "00000000-0000-0000-0000-00000000000a",
+		marketType: "primary",
+		convertedAt: null,
+		commissionAmount: "1000",
+	} as unknown as Parameters<typeof recordLeadershipBonusForTransaction>[0];
+	const res = await recordLeadershipBonusForTransaction(fakeVerified, { marketType: "primary", agentNetCommission: 1000 });
+	check("verified (no completion date) records nothing", res === null);
+}
+check("missing admin rate throws", threw);
 }
 {
 	let threw = false;
