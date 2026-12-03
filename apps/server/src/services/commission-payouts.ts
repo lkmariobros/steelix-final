@@ -27,6 +27,7 @@ import {
 	type PrimaryOverrideLayerSnapshot,
 } from "./commission-calculation";
 import { cancelLeadershipBonusForTransaction } from "./leadership-bonus";
+import { writeRecordLog } from "./record-log";
 import { db } from "../utils/db";
 
 type TxRow = typeof transactions.$inferSelect;
@@ -577,11 +578,23 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 				);
 			}
 		} catch (e) {
+			const reason = e instanceof Error ? e.message : String(e);
 			console.warn(
 				"[ensurePayouts] leadership bonus record failed:",
 				tx.caseNo ?? tx.id,
-				e instanceof Error ? e.message : e,
+				reason,
 			);
+			// Make the skip visible in the admin record log (not only in server console).
+			await writeRecordLog({
+				category: "transaction",
+				action: "leadership_bonus_skipped",
+				summary: "Leadership bonus not recorded for this case",
+				actorId: tx.agentId ?? tx.id,
+				entityType: "transaction",
+				entityId: tx.id,
+				caseNo: tx.caseNo ?? null,
+				detail: reason,
+			});
 		}
 	}
 
