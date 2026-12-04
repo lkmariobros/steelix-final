@@ -4,7 +4,7 @@
  * Rules (pure, unit-tested) live in leadership-ladder.ts.
  * This file loads data and saves payout snapshots.
  *
- * - Ladder: Advisor -> Sales Leader -> Group Leader -> Supreme Leader -> Director.
+ * - Ladder: Advisor -> Sales Leader -> Team Leader -> Group Leader -> Supreme Leader (no Director).
  * - Rates: admin-entered per rank (Super Admin only). No defaults, no effective date, no timelock.
  * - Base: each closing agent's own commission share. Co-broke runs one chain per closer.
  * - Rank and active status: taken at the case completion date (tx.convertedAt).
@@ -48,12 +48,12 @@ export {
 	senToRm,
 };
 
-/** Ranks whose % the admin enters: Sales Leader, Group Leader, Supreme Leader, Director. */
+/** Ranks whose % the admin enters: Sales Leader, Team Leader, Group Leader, Supreme Leader. */
 export const LEADERSHIP_RATE_TIERS = [
 	"sales_leader",
+	"team_leader",
 	"group_leader",
 	"supreme_leader",
-	"director",
 ] as const;
 
 export type LeadershipChainNode = {
@@ -78,7 +78,7 @@ export type LeadershipAllocation = {
 export type LeadershipCalculationResult = {
 	baseSen: number;
 	baseRm: number;
-	/** Admin-entered % for ranks 1..4: [Sales Leader, Group Leader, Supreme Leader, Director]. */
+	/** Admin-entered % for ranks 1..4: [Sales Leader, Team Leader, Group Leader, Supreme Leader]. */
 	ownTierPercents: number[];
 	/** Cumulative ceilings in % for ranks 0..4. */
 	cumulativePercents: number[];
@@ -125,7 +125,7 @@ function toLegacyResult(
 
 /**
  * Pure allocation over an ordered chain (closing agent first).
- * ownTierPercents = admin %: [Sales Leader, Group Leader, Supreme Leader, Director].
+ * ownTierPercents = admin %: [Sales Leader, Team Leader, Group Leader, Supreme Leader].
  */
 export function allocateLeadershipBonus(
 	baseRm: number,

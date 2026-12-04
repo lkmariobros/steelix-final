@@ -4,8 +4,8 @@
  *
  * Writes nothing. Compare "before" (rows stored now) with "after" (ladder result).
  *
- * Usage (rates in order: Sales Leader, Group Leader, Supreme Leader, Director):
- *   bun run scripts/preview-lb-recalc.ts 5 7 5 3
+ * Usage (rates in order: Sales Leader, Team Leader, Group Leader, Supreme Leader):
+ *   bun run scripts/preview-lb-recalc.ts 5 9 7 5
  */
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { leadershipBonusPayments } from "../src/models/auth";
@@ -19,7 +19,7 @@ import {
 
 const args = process.argv.slice(2).map((a) => Number(a));
 if (args.length !== 4 || args.some((n) => !Number.isFinite(n) || n < 0 || n > 100)) {
-	console.error("Give four rates (0-100): Sales Leader, Group Leader, Supreme Leader, Director");
+	console.error("Give four rates (0-100): Sales Leader, Team Leader, Group Leader, Supreme Leader");
 	process.exit(1);
 }
 const rates = args;
@@ -108,7 +108,7 @@ for (const tx of txs) {
 			console.log(`      ${a.agentId} ${a.tier} ${a.effectiveRatePercent.toFixed(2)}% RM ${a.amountRm.toFixed(2)}`);
 		}
 		if (res.unallocatedSen > 0) {
-			console.log(`    unpaid leftover RM ${(res.unallocatedSen / 100).toFixed(2)} (no eligible Director)`);
+			console.log(`    unpaid leftover RM ${(res.unallocatedSen / 100).toFixed(2)} (no eligible rank above)`);
 		}
 	}
 }

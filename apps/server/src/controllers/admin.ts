@@ -804,9 +804,9 @@ export const adminRouter = router({
 			z.object({
 				rates: z.object({
 					sales_leader: z.number().min(0).max(100),
+					team_leader: z.number().min(0).max(100),
 					group_leader: z.number().min(0).max(100),
 					supreme_leader: z.number().min(0).max(100),
-					director: z.number().min(0).max(100),
 				}),
 				changeReason: z.string().min(1, "Change reason is required"),
 			}),

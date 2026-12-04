@@ -1,18 +1,19 @@
 /**
- * Leadership ladder: revamped scheme (confirmed by L and Elson, 2 Dec 2026).
+ * Leadership ladder: career path confirmed by Elson (4 Dec 2026), with the
+ * published terms (Devots "Hierarchy Promotion"): no Director rank.
  *
  * Pure rules only (no database), so they can be unit-tested directly.
  *
  * Ranks (index = rank):
- *   0 Advisor (0%) · 1 Sales Leader · 2 Team Leader · 3 Supreme Leader · 4 Director
- * Admin enters the % for Sales Leader, Team Leader, Supreme Leader and Director
- * in the primary commission setting. No defaults. Advisor is always 0.
+ *   0 Advisor (0%) · 1 Sales Leader · 2 Team Leader · 3 Group Leader · 4 Supreme Leader
+ * Admin enters the % for Sales Leader, Team Leader, Group Leader and Supreme Leader
+ * in the leadership rate card (Super Admin). No defaults. Advisor is always 0.
  *
  * Cumulative ceiling of a rank = sum of admin % up to and including that rank.
  * Walk: closing agent first, then up the upline chain.
  *   - Inactive person: skipped, does NOT advance the paid marker (their tier passes up).
  *   - Each person gets cumulative[rank] - cumulative[highest already paid]; <= 0 gets 0.
- *   - Stop once the Director tier is paid.
+ *   - Stop once the Supreme Leader tier is paid (top of the ladder).
  * Overrides are paid on top of the closer's own commission. Rounding: nearest sen, half-up.
  * Co-broke: run this once per closing agent, on that agent's own share.
  */
@@ -20,16 +21,16 @@
 export const LEADERSHIP_RANK_ORDER = [
 	"advisor",
 	"sales_leader",
+	"team_leader",
 	"group_leader",
 	"supreme_leader",
-	"director",
 ] as const;
 
 export type LadderTier = (typeof LEADERSHIP_RANK_ORDER)[number];
 
 export const LADDER_TOP_RANK = LEADERSHIP_RANK_ORDER.length - 1;
 
-/** Admin-entered %: [Sales Leader, Group Leader, Supreme Leader, Director] (ranks 1..4). */
+/** Admin-entered %: [Sales Leader, Team Leader, Group Leader, Supreme Leader] (ranks 1..4). */
 export type LadderRates = readonly [number, number, number, number];
 
 export type LadderChainNode = {
@@ -53,12 +54,12 @@ export type LadderAllocation = {
 export type LadderResult = {
 	baseSen: number;
 	baseRm: number;
-	/** Length 5: [Advisor, SL, TL, SupL, Director] cumulative %. */
+	/** Length 5: [Advisor, SL, TL, GL, SupL] cumulative %. */
 	cumulativePercents: number[];
 	allocations: LadderAllocation[];
 	allocatedSen: number;
 	unallocatedSen: number;
-	stoppedAtDirector: boolean;
+	stoppedAtTop: boolean;
 };
 
 export type HistoryChange<T> = {
@@ -223,6 +224,6 @@ export function allocateLadder(
 		allocations,
 		allocatedSen,
 		unallocatedSen: targetSen(LADDER_TOP_RANK) - allocatedSen,
-		stoppedAtDirector: stopped,
+		stoppedAtTop: stopped,
 	};
 }

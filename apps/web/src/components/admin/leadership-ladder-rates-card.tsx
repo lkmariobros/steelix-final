@@ -13,13 +13,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { RiCheckLine, RiLoader4Line } from "@remixicon/react";
 import { toast } from "sonner";
 
-// Leadership ladder: four admin-entered % fields. No defaults.
-// Payouts are blocked until all four are filled (server throws).
+// Leadership ladder: four admin-entered % fields (career path: no Director).
+// No defaults. Payouts are blocked until all four are filled (server throws).
 const RANKS = [
 	{ tier: "sales_leader", label: "Sales Leader" },
+	{ tier: "team_leader", label: "Team Leader" },
 	{ tier: "group_leader", label: "Group Leader" },
 	{ tier: "supreme_leader", label: "Supreme Leader" },
-	{ tier: "director", label: "Director" },
 ] as const;
 
 type RankTier = (typeof RANKS)[number]["tier"];
@@ -29,15 +29,15 @@ export function LeadershipLadderRatesCard() {
 	const { data, isLoading, refetch } = trpc.admin.getLeadershipLadderRates.useQuery();
 	const [values, setValues] = useState<Record<RankTier, string>>({
 		sales_leader: "",
+		team_leader: "",
 		group_leader: "",
 		supreme_leader: "",
-		director: "",
 	});
 	const [reason, setReason] = useState("");
 
 	useEffect(() => {
 		if (!data) return;
-		const next = { sales_leader: "", group_leader: "", supreme_leader: "", director: "" } as Record<RankTier, string>;
+		const next = { sales_leader: "", team_leader: "", group_leader: "", supreme_leader: "" } as Record<RankTier, string>;
 		for (const row of data) {
 			next[row.tier as RankTier] = row.rate == null ? "" : String(row.rate);
 		}

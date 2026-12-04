@@ -11,7 +11,9 @@ EXCEPTION
 	WHEN duplicate_object THEN NULL;
 END $$;
 
--- 2) Team Leader is not on the agreed ladder: keep the row, inactive
+-- 2) Team Leader was set inactive by this run. SUPERSEDED 4 Dec 2026: Team Leader IS on the
+--    career path (Advisor > Sales > Team > Group > Supreme; no Director). Its rate is re-activated
+--    when Super Admin saves the rate card (the save sets is_active = true for each changed rank).
 UPDATE tier_commission_config SET is_active = false WHERE tier = 'team_leader';
 
 -- 3) Rates can be decimals (e.g. 2.5%). Stored as percent, not fraction.
@@ -71,6 +73,6 @@ CREATE TRIGGER trg_agent_status_history
 	FOR EACH ROW EXECUTE FUNCTION log_agent_status_change();
 
 -- 6) NOT in this file on purpose:
---    - Rates for Sales Leader / Group Leader / Supreme Leader / Director: Super Admin enters them
---      in the rate editor (no defaults). Existing values (5/9/7/5) are OLD model; do not use them.
+--    - Rates for Sales Leader / Team Leader / Group Leader / Supreme Leader: Super Admin enters them
+--      in the rate card (no defaults). Published terms (4 Dec 2026): 5 / 9 / 7 / 5. Director is removed.
 --    - Recalculation of the 23 pending + 1 approved rows: dry-run preview first, then Super Admin approves.
