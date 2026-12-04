@@ -407,6 +407,15 @@ export const adminRouter = router({
 				.where(eq(transactions.id, input.transactionId))
 				.returning();
 
+			// Approved "converted case" request: create commission + leadership bonus rows.
+			if (updatedTransaction && updatedTransaction.status === "converted") {
+				try {
+					await ensurePayoutsForApprovedTransaction(updatedTransaction);
+				} catch (e) {
+					console.warn("ensurePayoutsForApprovedTransaction (converted):", e);
+				}
+			}
+
 			await addTransactionMessage({
 				transactionId: input.transactionId,
 				authorId: reviewerId,

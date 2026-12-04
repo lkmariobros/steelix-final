@@ -99,7 +99,14 @@ async function recordPayoutsIfVerified(
 	updated: typeof transactions.$inferSelect | undefined,
 ) {
 	if (!updated) return;
-	if (updated.status !== "verified" && updated.status !== "approved") return;
+	// Converted must pass too: commission rows and the leadership bonus are
+	// created at conversion (bonus rank/status is taken at convertedAt).
+	if (
+		updated.status !== "verified" &&
+		updated.status !== "approved" &&
+		updated.status !== "converted"
+	)
+		return;
 	try {
 		await ensurePayoutsForApprovedTransaction(updated);
 	} catch (e) {
