@@ -13,13 +13,14 @@ import {
 } from "drizzle-orm/pg-core";
 
 // Agent tier enum for commission calculations
+// Career path (4 Dec 2026): Advisor > Sales > Team > Group > Supreme. No Director.
+// The DB enum still holds 'director' (Postgres cannot drop enum values); no row uses it.
 export const agentTierEnum = pgEnum("agent_tier", [
 	"advisor",
 	"sales_leader",
 	"team_leader",
 	"group_leader",
 	"supreme_leader",
-	"director",
 ]);
 
 // Agent lifecycle status (separate from isActive toggle)
@@ -374,7 +375,6 @@ export const agentTierSchema = z.enum([
 	"team_leader",
 	"group_leader",
 	"supreme_leader",
-	"director",
 ]);
 
 export const agentTierHistorySchema = z.object({
@@ -597,15 +597,5 @@ export const AGENT_TIER_CONFIG = {
 		},
 		displayName: "Supreme Leader",
 		description: "20+ direct recruits",
-	},
-	director: {
-		commissionSplit: 90,
-		leadershipBonusRate: 0,
-		requirements: {
-			monthlySales: 0,
-			teamMembers: 0,
-		},
-		displayName: "Director",
-		description: "Top of the leadership ladder",
 	},
 } as const;
