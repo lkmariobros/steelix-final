@@ -156,9 +156,9 @@ export default function CommissionSchemesAdminPage() {
 								Primary Market Schemes
 							</h1>
 							<p className="text-muted-foreground text-sm">
-								Agent receives 100% of announced commission; uplines receive
-								4-layer override % from scheme tiers (paid separately; not
-								deducted from agent).
+								Agent receives 100% of announced commission. Upline payouts
+								use the leadership ladder (set by Super Admin), not block
+								overrides.
 							</p>
 						</div>
 						<Button className="h-9" onClick={() => setIsCreateOpen(true)}>

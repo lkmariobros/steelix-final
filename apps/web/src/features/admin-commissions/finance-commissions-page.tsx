@@ -703,8 +703,8 @@ export function FinanceCommissionsPage({
 								<div>
 									<h2 className="font-semibold text-base">Leadership bonus</h2>
 									<p className="text-muted-foreground text-sm">
-										Upline bonus from verified New Project cases (1-level
-										recruiter).
+										Upline bonus from converted New Project cases (leadership
+										ladder).
 									</p>
 								</div>
 								<div className="flex flex-wrap gap-2.5 text-sm">
