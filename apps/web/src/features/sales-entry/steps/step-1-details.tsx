@@ -77,25 +77,6 @@ function getActiveSchemeTier(
 	return scheme.tiers.find((t) => t.isActive) ?? scheme.tiers[0] ?? null;
 }
 
-function formatSchemeOverridePreview(tier: {
-	overridePercent?: number;
-	immediateUplineOverridePercent?: number;
-	teamManagerOverridePercent?: number;
-	groupManagerOverridePercent?: number;
-	directorOverridePercent?: number;
-}) {
-	const legacy = Number(tier.overridePercent ?? 0);
-	const immediate = Number(tier.immediateUplineOverridePercent ?? 0);
-	const team = Number(tier.teamManagerOverridePercent ?? 0);
-	const group = Number(tier.groupManagerOverridePercent ?? 0);
-	const director = Number(tier.directorOverridePercent ?? 0);
-	const hasNew = immediate > 0 || team > 0 || group > 0 || director > 0;
-	const parts = [hasNew ? immediate : legacy, team, group, director]
-		.filter((n) => n > 0)
-		.map((n) => `${n}%`);
-	return parts.length ? parts.join(" / ") : "0%";
-}
-
 type DetailsFormValues = z.infer<typeof detailsStepSchema>;
 
 interface StepDetailsProps extends StepNavigationOptions {
@@ -663,7 +644,7 @@ export function StepDetails({
 																<SelectItem key={s.id} value={s.id}>
 																	{s.schemeName}
 																	{tier
-																		? ` · ${tier.commissionPercent}% / override ${formatSchemeOverridePreview(tier)}`
+																		? ` · ${tier.commissionPercent}%`
 																		: ""}
 																</SelectItem>
 															);
@@ -677,104 +658,33 @@ export function StepDetails({
 								) : null}
 
 								{activeSchemeTier ? (
-									<>
-										<FormItem>
-											<FormLabel>Commission Rate (%)</FormLabel>
-											<FormControl>
-												<Input
-													type="number"
-													readOnly
-													className="bg-muted/50"
-													value={activeSchemeTier.commissionPercent}
-												/>
-											</FormControl>
-											<p className="text-muted-foreground text-xs">
-												From project scheme — you receive 100% of scheme net
-											</p>
-										</FormItem>
-										<div className="space-y-3 rounded-md border bg-muted/30 p-3">
-											<p className="font-medium text-sm">
-												Upline override % (read-only from scheme)
-											</p>
-											<p className="text-muted-foreground text-xs">
-												Paid separately to up to 4 recruitment layers — not
-												deducted from your share.{" "}
-												{isAdminPortal ? (
+									<FormItem>
+										<FormLabel>Commission Rate (%)</FormLabel>
+										<FormControl>
+											<Input
+												type="number"
+												readOnly
+												className="bg-muted/50"
+												value={activeSchemeTier.commissionPercent}
+											/>
+										</FormControl>
+										<p className="text-muted-foreground text-xs">
+											From project scheme — you receive 100% of scheme net.
+											Upline payouts use the leadership ladder (not block
+											overrides).
+											{isAdminPortal ? (
+												<>
+													{" "}
 													<Link
-														href="/admin/commission-schemes"
+														href="/admin/settings/tiers"
 														className="text-primary underline-offset-4 hover:underline"
 													>
-														Edit in Primary Commission Setting
+														View ladder rates
 													</Link>
-												) : null}
-											</p>
-											<div className="grid grid-cols-2 gap-3">
-												{(
-													[
-														[
-															"Immediate Upline",
-															(() => {
-																const legacy = Number(
-																	activeSchemeTier.overridePercent ?? 0,
-																);
-																const immediate = Number(
-																	activeSchemeTier.immediateUplineOverridePercent ??
-																		0,
-																);
-																const hasNew =
-																	immediate > 0 ||
-																	Number(
-																		activeSchemeTier.teamManagerOverridePercent ??
-																			0,
-																	) > 0 ||
-																	Number(
-																		activeSchemeTier.groupManagerOverridePercent ??
-																			0,
-																	) > 0 ||
-																	Number(
-																		activeSchemeTier.directorOverridePercent ??
-																			0,
-																	) > 0;
-																return hasNew ? immediate : legacy;
-															})(),
-														],
-														[
-															"Team Manager",
-															Number(
-																activeSchemeTier.teamManagerOverridePercent ??
-																	0,
-															),
-														],
-														[
-															"Group Manager",
-															Number(
-																activeSchemeTier.groupManagerOverridePercent ??
-																	0,
-															),
-														],
-														[
-															"Director",
-															Number(
-																activeSchemeTier.directorOverridePercent ?? 0,
-															),
-														],
-													] as const
-												).map(([label, value]) => (
-													<FormItem key={label}>
-														<FormLabel>{label} (%)</FormLabel>
-														<FormControl>
-															<Input
-																type="number"
-																readOnly
-																className="bg-muted/50"
-																value={value}
-															/>
-														</FormControl>
-													</FormItem>
-												))}
-											</div>
-										</div>
-									</>
+												</>
+											) : null}
+										</p>
+									</FormItem>
 								) : null}
 
 								<FormField
