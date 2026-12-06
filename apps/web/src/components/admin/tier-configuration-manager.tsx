@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog"
 import { TierBadge } from "@/components/agent-tier/tier-badge"
 import { LeadershipLadderRatesCard } from "@/components/admin/leadership-ladder-rates-card"
+import { PromotionProposalsCard } from "@/components/admin/promotion-proposals-card"
 import { useUserRole } from "@/contexts/user-role-context"
 import { TIER_ORDER, TIER_COLORS, type AgentTier } from "@/lib/agent-tier-config"
 import { formatDateDMY } from "@/lib/date-format"
@@ -107,6 +108,7 @@ export function TierConfigurationManager() {
   return (
     <div className="space-y-6">
       <LeadershipLadderRatesCard />
+      <PromotionProposalsCard />
 
       <Alert>
         <AlertDescription>
@@ -158,9 +160,9 @@ export function TierConfigurationManager() {
                     </p>
                   </div>
                   <div className="rounded-lg border p-3">
-                    <p className="text-sm text-muted-foreground">Monthly Sales Req.</p>
+                    <p className="text-sm text-muted-foreground">Commission Req. (RM)</p>
                     <p className="text-xl font-semibold">
-                      {(config.requirements as { monthlySales: number })?.monthlySales || 0}
+                      {((config.requirements as { monthlySales: number })?.monthlySales || 0).toLocaleString("en-MY")}
                     </p>
                   </div>
                 </div>
@@ -234,7 +236,7 @@ export function TierConfigurationManager() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Monthly Sales Required</Label>
+                <Label>Commission threshold (RM, PBC or GBC)</Label>
                 <Input
                   type="number"
                   min={0}
@@ -243,7 +245,7 @@ export function TierConfigurationManager() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Team Members Required</Label>
+                <Label>Direct recruits required</Label>
                 <Input
                   type="number"
                   min={0}
