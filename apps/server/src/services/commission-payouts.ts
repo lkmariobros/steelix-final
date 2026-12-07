@@ -23,13 +23,11 @@ import { leadershipBonusPayments, user } from "../models/auth";
 import { transactions } from "../models/transactions";
 import { calculateSchemeCommission } from "./commission-schemes";
 import {
-	PRIMARY_OVERRIDE_LAYERS,
 	recordSecondaryLeadershipBonus,
-	resolvePrimaryOverridePayees,
 	type PrimaryOverrideLayerSnapshot,
 } from "./commission-calculation";
-import { resolveOverrideLayerRates } from "./commission-schemes";
 import { cancelLeadershipBonusForTransaction } from "./leadership-bonus";
+import { writeRecordLog } from "./record-log";
 import { db } from "../utils/db";
 
 type TxRow = typeof transactions.$inferSelect;
@@ -533,79 +531,7 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 			created.push(inserted);
 		}
 
-		if (isPrimary) {
-			const rates = resolveOverrideLayerRates({
-				overridePercent: schemeSnap?.overridePercent,
-				immediateUplineOverridePercent:
-					schemeSnap?.immediateUplineOverridePercent,
-				teamManagerOverridePercent: schemeSnap?.teamManagerOverridePercent,
-				groupManagerOverridePercent: schemeSnap?.groupManagerOverridePercent,
-				directorOverridePercent: schemeSnap?.directorOverridePercent,
-			});
-
-			const snapLayers = schemeSnap?.overrideLayers;
-			const payees =
-				snapLayers && snapLayers.length > 0
-					? snapLayers.map((l) =>
-							l.payeeAgentId
-								? { agentId: l.payeeAgentId, name: l.payeeName ?? "" }
-								: null,
-						)
-					: await resolvePrimaryOverridePayees(
-							tx.agentId,
-							tx.teamLeaderAgentId,
-						);
-
-			for (let i = 0; i < PRIMARY_OVERRIDE_LAYERS.length; i++) {
-				const meta = PRIMARY_OVERRIDE_LAYERS[i];
-				const percent = rates[meta.rateKey];
-				const payee = payees[i] ?? null;
-				if (percent <= 0 || !payee?.agentId) continue;
-
-				const oCalc = calculateSchemeCommission({
-					nettPrice: nett,
-					commissionPercent: percent,
-					incSst,
-					sstPercent: sstPct,
-					sstBorneBy: sstBorne === "landlord" ? "client" : sstBorne,
-				});
-				const [overrideRow] = await db
-					.insert(commissionPayouts)
-					.values({
-						transactionId: tx.id,
-						payeeAgentId: payee.agentId,
-						payoutType: "override",
-						status: "pending_approval",
-						caseNo: tx.caseNo ?? null,
-						projectName: tx.projectName ?? schemeSnap?.projectName ?? null,
-						blockLabel,
-						unitNo: tx.unitNo ?? null,
-						bookingDate: tx.bookingDate ?? tx.transactionDate,
-						spaPrice: dec(spa),
-						nettPrice: dec(nett),
-						commissionPercent: dec(percent),
-						grossCommission: dec(oCalc.grossCommission),
-						sstAmount: dec(oCalc.sstAmount),
-						netCommission: dec(oCalc.agentNetCommission),
-						shareLabel: meta.label,
-						isCompanyShare: false,
-						paidAmount: "0",
-						commissionSchemeSnapshot: schemeSnap,
-						claimStageLabel: claim?.claimStage ?? null,
-						claimStagePercent: claim
-							? dec(Number(claim.percentPayable))
-							: null,
-						auditLog: [
-							{
-								...baseAudit,
-								notes: `${meta.label} override (${percent}%) — paid separately; not deducted from agent`,
-							},
-						],
-					})
-					.returning();
-				created.push(overrideRow);
-			}
-		}
+		// Block-scheme override layers retired (3 Dec 2026): the leadership ladder is the only upline payout.
 	}
 
 	// Leadership Bonus: New Project only (never Subsale/Rental).
@@ -652,11 +578,23 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 				);
 			}
 		} catch (e) {
+			const reason = e instanceof Error ? e.message : String(e);
 			console.warn(
 				"[ensurePayouts] leadership bonus record failed:",
 				tx.caseNo ?? tx.id,
-				e instanceof Error ? e.message : e,
+				reason,
 			);
+			// Make the skip visible in the admin record log (not only in server console).
+			await writeRecordLog({
+				category: "transaction",
+				action: "leadership_bonus_skipped",
+				summary: "Leadership bonus not recorded for this case",
+				actorId: tx.agentId ?? tx.id,
+				entityType: "transaction",
+				entityId: tx.id,
+				caseNo: tx.caseNo ?? null,
+				detail: reason,
+			});
 		}
 	}
 
@@ -1249,7 +1187,7 @@ export async function addPayoutPaymentAdmin(opts: {
 export async function approveLeadershipBonusAdmin(paymentId: string) {
 	const [updated] = await db
 		.update(leadershipBonusPayments)
-		.set({ status: "approved", updatedAt: new Date() })
+		.set({ status: "approved", approvedAt: new Date(), updatedAt: new Date() })
 		.where(
 			and(
 				eq(leadershipBonusPayments.id, paymentId),

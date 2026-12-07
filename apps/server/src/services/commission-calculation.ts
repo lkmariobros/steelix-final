@@ -10,7 +10,6 @@ import {
 } from "./agent-tier";
 import {
 	calculateSchemeCommission,
-	resolveOverrideLayerRates,
 	resolveSchemeForBlockAtDate,
 } from "./commission-schemes";
 import {
@@ -138,7 +137,7 @@ function getCoBrokerSplit(tx: TxRow): number {
 
 /**
  * Primary market: lock project commission scheme — agent receives 100% of scheme net.
- * Upline override is paid separately across up to 4 recruitment-chain layers.
+ * Upline payouts come only from the leadership ladder (block-scheme layers retired).
  */
 export async function buildPrimaryCommissionPatch(
 	tx: TxRow,
@@ -180,64 +179,21 @@ export async function buildPrimaryCommissionPatch(
 		sstBorneBy: scheme.sstBorneBy,
 	});
 
-	const rates = resolveOverrideLayerRates(tier);
-	const payees = await resolvePrimaryOverridePayees(
-		tx.agentId,
-		tx.teamLeaderAgentId,
-	);
-
+	// Block-scheme override layers retired (3 Dec 2026). The leadership ladder is the
+	// only upline payout. Snapshot keeps the override fields at 0 for older readers.
+	const rates = {
+		overridePercent: 0,
+		immediateUplineOverridePercent: 0,
+		teamManagerOverridePercent: 0,
+		groupManagerOverridePercent: 0,
+		directorOverridePercent: 0,
+	};
 	const overrideLayers: PrimaryOverrideLayerSnapshot[] = [];
-	for (let i = 0; i < PRIMARY_OVERRIDE_LAYERS.length; i++) {
-		const meta = PRIMARY_OVERRIDE_LAYERS[i];
-		const percent = rates[meta.rateKey];
-		const payee = payees[i];
-		if (percent <= 0 || !payee) {
-			overrideLayers.push({
-				layer: meta.key,
-				label: meta.label,
-				percent,
-				payeeAgentId: payee?.agentId ?? null,
-				payeeName: payee?.name ?? null,
-				grossCommission: 0,
-				netCommission: 0,
-				sstAmount: 0,
-			});
-			continue;
-		}
-		const layerCalc = calculateSchemeCommission({
-			nettPrice,
-			commissionPercent: percent,
-			incSst: scheme.incSst,
-			sstPercent: scheme.sstPercent,
-			sstBorneBy: scheme.sstBorneBy,
-		});
-		overrideLayers.push({
-			layer: meta.key,
-			label: meta.label,
-			percent,
-			payeeAgentId: payee.agentId,
-			payeeName: payee.name,
-			grossCommission: layerCalc.grossCommission,
-			netCommission: layerCalc.agentNetCommission,
-			sstAmount: layerCalc.sstAmount,
-		});
-	}
-
-	const payableLayers = overrideLayers.filter(
-		(l) => l.percent > 0 && l.payeeAgentId,
-	);
-	const overrideGrossCommission = payableLayers.reduce(
-		(sum, l) => sum + l.grossCommission,
-		0,
-	);
-	const overrideNetCommission = payableLayers.reduce(
-		(sum, l) => sum + l.netCommission,
-		0,
-	);
+	const overrideGrossCommission = 0;
+	const overrideNetCommission = 0;
 
 	// Leadership Bonus is part of the main Primary case calculation:
-	// base = scheme agent receivable; rates = tier leadership %.
-	// Project override layers stay in the scheme (paid separately, not deducted).
+	// base = scheme agent receivable; rates = admin-entered ladder %.
 	const lbCalc = await calculateLeadershipBonusForSeller(
 		tx.agentId,
 		breakdown.agentNetCommission,

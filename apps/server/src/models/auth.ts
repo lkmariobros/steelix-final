@@ -13,6 +13,8 @@ import {
 } from "drizzle-orm/pg-core";
 
 // Agent tier enum for commission calculations
+// Career path (4 Dec 2026): Advisor > Sales > Team > Group > Supreme. No Director.
+// The DB enum still holds 'director' (Postgres cannot drop enum values); no row uses it.
 export const agentTierEnum = pgEnum("agent_tier", [
 	"advisor",
 	"sales_leader",
@@ -141,6 +143,19 @@ export const user = pgTable(
 	}),
 );
 
+// Agent status history: active status on a given date (case completion date)
+export const agentStatusHistory = pgTable("agent_status_history", {
+	id: uuid("id").primaryKey().defaultRandom(),
+	agentId: text("agent_id")
+		.notNull()
+		.references(() => user.id, { onDelete: "cascade" }),
+	previousStatus: text("previous_status"),
+	newStatus: text("new_status").notNull(),
+	effectiveDate: timestamp("effective_date").defaultNow().notNull(),
+	changedBy: text("changed_by").references(() => user.id),
+	createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // Agent tier history for audit trail and compliance
 export const agentTierHistory = pgTable("agent_tier_history", {
 	id: uuid("id").primaryKey().defaultRandom(),
@@ -227,7 +242,12 @@ export const tierCommissionConfig = pgTable(
 		tier: agentTierEnum("tier").notNull().unique(),
 		commissionSplit: integer("commission_split").notNull(), // Agent's percentage (e.g., 70 = 70%)
 		// Own-tier leadership rate (%) — cumulative chain uses these (admin-editable yearly)
-		leadershipBonusRate: integer("leadership_bonus_rate").notNull().default(0),
+		leadershipBonusRate: decimal("leadership_bonus_rate", {
+			precision: 7,
+			scale: 4,
+		})
+			.notNull()
+			.default("0"),
 		requirements: jsonb("requirements")
 			.$type<{
 				monthlySales: number;
@@ -277,7 +297,11 @@ export const leadershipBonusPayments = pgTable(
 			precision: 15,
 			scale: 2,
 		}).notNull(),
-		leadershipBonusRate: integer("leadership_bonus_rate").notNull(), // Percentage applied
+		leadershipBonusRate: decimal("leadership_bonus_rate", {
+			precision: 7,
+			scale: 4,
+		}).notNull(), // Percentage applied (frozen at approval)
+		approvedAt: timestamp("approved_at"),
 		leadershipBonusAmount: decimal("leadership_bonus_amount", {
 			precision: 15,
 			scale: 2,
@@ -523,6 +547,13 @@ export const agentGoals = pgTable(
 
 // Agent tier configuration — secondary market tier splits (70/80/85/90)
 // Primary market uses Commission Schemes (100% to agent); tiers apply leadership bonus only.
+/**
+ * Secondary market splits + promotion thresholds.
+ * Thresholds match Devots "Hierarchy Promotion" (published terms):
+ *   Sales/Team = Personal Based Commission (PBC); Group/Supreme = Group Based Commission (GBC).
+ * requirements.monthlySales = cumulative commission RM threshold (PBC or GBC).
+ * requirements.teamMembers = total accumulate direct recruits (active).
+ */
 export const AGENT_TIER_CONFIG = {
 	advisor: {
 		commissionSplit: 70,
@@ -532,46 +563,46 @@ export const AGENT_TIER_CONFIG = {
 			teamMembers: 0,
 		},
 		displayName: "Advisor",
-		description: "Entry level agent",
+		description: "Entry level agent (RM300 joining fee)",
 	},
 	sales_leader: {
 		commissionSplit: 80,
 		leadershipBonusRate: 5,
 		requirements: {
-			monthlySales: 0,
-			teamMembers: 2,
+			monthlySales: 50_000,
+			teamMembers: 1,
 		},
 		displayName: "Sales Leader",
-		description: "2+ direct recruits",
+		description: "PBC RM50,000 + 1 direct recruit",
 	},
 	team_leader: {
 		commissionSplit: 85,
 		leadershipBonusRate: 9,
 		requirements: {
-			monthlySales: 0,
-			teamMembers: 5,
+			monthlySales: 150_000,
+			teamMembers: 3,
 		},
 		displayName: "Team Leader",
-		description: "5+ direct recruits",
+		description: "PBC RM150,000 + 3 direct recruits",
 	},
 	group_leader: {
 		commissionSplit: 90,
 		leadershipBonusRate: 7,
 		requirements: {
-			monthlySales: 0,
-			teamMembers: 10,
+			monthlySales: 750_000,
+			teamMembers: 5,
 		},
 		displayName: "Group Leader",
-		description: "10+ direct recruits",
+		description: "GBC RM750,000 + 5 direct recruits",
 	},
 	supreme_leader: {
 		commissionSplit: 90,
 		leadershipBonusRate: 5,
 		requirements: {
-			monthlySales: 0,
-			teamMembers: 20,
+			monthlySales: 3_000_000,
+			teamMembers: 15,
 		},
 		displayName: "Supreme Leader",
-		description: "20+ direct recruits",
+		description: "GBC RM3,000,000 + 15 direct recruits",
 	},
 } as const;

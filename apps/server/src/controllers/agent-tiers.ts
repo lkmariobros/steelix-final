@@ -18,6 +18,10 @@ import {
 	setAgentUpline,
 	validateTierRequirements,
 } from "../services/agent-tier";
+import {
+	approvePromotionProposal,
+	listPromotionProposals,
+} from "../services/promotion-proposals";
 import { adminProcedure, protectedProcedure, router } from "../utils/trpc";
 
 /**
@@ -353,6 +357,48 @@ export const agentTiersRouter = router({
 			}
 
 			return results;
+		}),
+
+	// ========== PROMOTION AUTOCOUNT (proposals only) ==========
+
+	/** List agents who meet next-tier criteria. Never promotes. */
+	listPromotionProposals: adminProcedure
+		.input(
+			z
+				.object({
+					eligibleOnly: z.boolean().optional().default(true),
+				})
+				.optional(),
+		)
+		.query(async ({ input }) => {
+			return listPromotionProposals({
+				eligibleOnly: input?.eligibleOnly ?? true,
+			});
+		}),
+
+	/** Approve one autocount proposal (admin confirm — still not automatic). */
+	approvePromotionProposal: adminProcedure
+		.input(
+			z.object({
+				agentId: z.string().min(1),
+				proposedTier: agentTierSchema,
+				reason: z.string().optional(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			const result = await approvePromotionProposal({
+				agentId: input.agentId,
+				proposedTier: input.proposedTier,
+				approvedBy: ctx.session.user.id,
+				reason: input.reason,
+			});
+			if (!result.success) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: result.error ?? "Promotion failed",
+				});
+			}
+			return result;
 		}),
 
 	// ========== LEADERSHIP BONUS PROCEDURES ==========

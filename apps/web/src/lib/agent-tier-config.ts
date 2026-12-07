@@ -24,41 +24,42 @@ export interface TierConfig {
 }
 
 // Secondary market tier splits (70/80/85/90). Primary market uses Commission Schemes.
+// Thresholds: Devots Hierarchy Promotion — PBC (Sales/Team) / GBC (Group/Supreme).
 export const AGENT_TIER_CONFIG: Record<AgentTier, TierConfig> = {
 	advisor: {
 		commissionSplit: 70,
 		leadershipBonusRate: 0,
 		requirements: { monthlySales: 0, teamMembers: 0 },
 		displayName: "Advisor",
-		description: "Entry level agent",
+		description: "Entry level agent (RM300 joining fee)",
 	},
 	sales_leader: {
 		commissionSplit: 80,
 		leadershipBonusRate: 5,
-		requirements: { monthlySales: 0, teamMembers: 2 },
+		requirements: { monthlySales: 50_000, teamMembers: 1 },
 		displayName: "Sales Leader",
-		description: "2+ direct recruits",
+		description: "PBC RM50,000 + 1 direct recruit",
 	},
 	team_leader: {
 		commissionSplit: 85,
 		leadershipBonusRate: 9,
-		requirements: { monthlySales: 0, teamMembers: 5 },
+		requirements: { monthlySales: 150_000, teamMembers: 3 },
 		displayName: "Team Leader",
-		description: "5+ direct recruits",
+		description: "PBC RM150,000 + 3 direct recruits",
 	},
 	group_leader: {
 		commissionSplit: 90,
 		leadershipBonusRate: 7,
-		requirements: { monthlySales: 0, teamMembers: 10 },
+		requirements: { monthlySales: 750_000, teamMembers: 5 },
 		displayName: "Group Leader",
-		description: "10+ direct recruits",
+		description: "GBC RM750,000 + 5 direct recruits",
 	},
 	supreme_leader: {
 		commissionSplit: 90,
 		leadershipBonusRate: 5,
-		requirements: { monthlySales: 0, teamMembers: 20 },
+		requirements: { monthlySales: 3_000_000, teamMembers: 15 },
 		displayName: "Supreme Leader",
-		description: "20+ direct recruits",
+		description: "GBC RM3,000,000 + 15 direct recruits",
 	},
 };
 
