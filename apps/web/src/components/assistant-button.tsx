@@ -34,7 +34,9 @@ import type { AppRouter } from "../../../server/src/routers";
 
 type AssistantAnswer = inferRouterOutputs<AppRouter>["assistant"]["ask"];
 type ProposedAction = NonNullable<
-	AssistantAnswer["groups"][number]["items"][number]["proposedAction"]
+	NonNullable<
+		AssistantAnswer["groups"][number]["items"][number]["proposedActions"]
+	>[number]
 >;
 
 function proposedActionKey(action: ProposedAction): string {
@@ -131,7 +133,7 @@ function formatClock(at: Date): string {
 
 function sourceCaption(intent: AssistantAnswer["intent"]): string {
 	if (intent === "needs_attention") {
-		return "Why · Next · Approve safe actions (tasks + stale-lead notes).";
+		return "Why · Next · Approve safe actions (tasks, follow-ups, notes).";
 	}
 	if (intent === "leads_by_stage") return "From your CRM leads (personal).";
 	if (
@@ -304,12 +306,17 @@ function AnswerBlock({
 					</h4>
 					<ul className="space-y-2">
 						{group.items.map((item) => {
-							const action = item.proposedAction ?? null;
-							const actionKey = action ? proposedActionKey(action) : null;
-							const isDone = actionKey ? doneKeys.has(actionKey) : false;
-							const isConfirming = actionKey !== null && confirmKey === actionKey;
-							const isApproving =
-								actionKey !== null && approvingKey === actionKey;
+							const actions = item.proposedActions ?? [];
+							const confirmingAction =
+								actions.find((a) => {
+									const key = proposedActionKey(a);
+									return key === confirmKey && !doneKeys.has(key);
+								}) ?? null;
+							const confirmingKey = confirmingAction
+								? proposedActionKey(confirmingAction)
+								: null;
+							const isApprovingConfirm =
+								confirmingKey !== null && approvingKey === confirmingKey;
 
 							return (
 								<li
@@ -371,10 +378,10 @@ function AnswerBlock({
 												) : null}
 											</div>
 										) : null}
-										{action && isConfirming && !isDone ? (
+										{confirmingAction ? (
 											<div className="mt-2 space-y-2 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-2 text-xs">
 												<p className="font-medium text-foreground">
-													{action.confirmSummary}
+													{confirmingAction.confirmSummary}
 												</p>
 												<p className="text-muted-foreground">
 													Only runs after you confirm. Permissions are checked again
@@ -385,10 +392,10 @@ function AnswerBlock({
 														type="button"
 														size="sm"
 														className="h-7 px-2 text-xs"
-														disabled={isApproving}
-														onClick={() => onApprove(action)}
+														disabled={isApprovingConfirm}
+														onClick={() => onApprove(confirmingAction)}
 													>
-														{isApproving ? (
+														{isApprovingConfirm ? (
 															<>
 																<RiLoader4Line className="size-3.5 animate-spin" />
 																Working…
@@ -402,7 +409,7 @@ function AnswerBlock({
 														variant="ghost"
 														size="sm"
 														className="h-7 px-2 text-xs"
-														disabled={isApproving}
+														disabled={isApprovingConfirm}
 														onClick={() => setConfirmKey(null)}
 													>
 														Cancel
@@ -426,26 +433,37 @@ function AnswerBlock({
 													{item.timeLabel}
 												</span>
 											</div>
-											<div className="flex shrink-0 items-center gap-2">
-												{action && !isDone && !isConfirming ? (
-													<Button
-														type="button"
-														variant="outline"
-														size="sm"
-														className="h-7 gap-1 px-2 text-xs"
-														disabled={approvingKey !== null}
-														onClick={() => setConfirmKey(actionKey)}
-													>
-														<RiCheckboxCircleLine className="size-3.5" />
-														{action.label}
-													</Button>
-												) : null}
-												{isDone ? (
-													<span className="inline-flex items-center gap-1 font-medium text-emerald-700 text-xs dark:text-emerald-400">
-														<RiCheckboxCircleLine className="size-3.5" />
-														Done
-													</span>
-												) : null}
+											<div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+												{actions.map((action) => {
+													const actionKey = proposedActionKey(action);
+													const isDone = doneKeys.has(actionKey);
+													if (isDone) {
+														return (
+															<span
+																key={actionKey}
+																className="inline-flex items-center gap-1 font-medium text-emerald-700 text-xs dark:text-emerald-400"
+															>
+																<RiCheckboxCircleLine className="size-3.5" />
+																{action.label}
+															</span>
+														);
+													}
+													if (confirmKey === actionKey) return null;
+													return (
+														<Button
+															key={actionKey}
+															type="button"
+															variant="outline"
+															size="sm"
+															className="h-7 gap-1 px-2 text-xs"
+															disabled={approvingKey !== null}
+															onClick={() => setConfirmKey(actionKey)}
+														>
+															<RiCheckboxCircleLine className="size-3.5" />
+															{action.label}
+														</Button>
+													);
+												})}
 												<Link
 													href={item.href}
 													onClick={onNavigate}
@@ -517,13 +535,22 @@ export function AssistantButton() {
 				setDoneKeys((prev) => new Set(prev).add(key));
 				toast.success(result.message);
 				void utils.assistant.attentionDigest.invalidate();
-				if (action.type === "complete_lead_task") {
+				if (
+					action.type === "complete_lead_task" ||
+					action.type === "create_lead_task"
+				) {
 					void utils.leadTasks.listMyReminders.invalidate();
 					void utils.leadTasks.listMyToday.invalidate();
-				} else {
+				}
+				if (
+					action.type === "add_lead_note" ||
+					action.type === "create_lead_task"
+				) {
 					void utils.crm.get.invalidate({ id: action.payload.prospectId });
-					void utils.crm.getNotes.invalidate({ id: action.payload.prospectId });
 					void utils.crm.list.invalidate();
+				}
+				if (action.type === "add_lead_note") {
+					void utils.crm.getNotes.invalidate({ id: action.payload.prospectId });
 				}
 			},
 			onError: (error) => {
@@ -671,8 +698,8 @@ export function AssistantButton() {
 											attention
 										</p>
 										<p className="mt-1 text-red-700/80 text-xs dark:text-red-400/80">
-											Tap for why, next steps, Approve on overdue tasks, and log
-											notes on stale leads.
+											Tap for why, next steps, Approve on overdue tasks, set
+											follow-ups, and log notes on stale leads.
 										</p>
 									</button>
 								) : null}
@@ -680,8 +707,9 @@ export function AssistantButton() {
 									<p className="font-medium">Hi! What would you like to check?</p>
 									<p className="text-muted-foreground text-xs">
 										Tap Attention for why + next steps. After Approve you can mark
-										overdue tasks done or log a touchpoint note on stale leads. I
-										only show records you can already see in the portal.
+										overdue tasks done, set a follow-up, or log a touchpoint note
+										on stale leads. I only show records you can already see in the
+										portal.
 									</p>
 								</div>
 							</div>

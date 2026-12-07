@@ -1,13 +1,19 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { eq } from "drizzle-orm";
+import { prospects } from "../models/crm";
 import {
+	ASSISTANT_STALE_LEAD_FOLLOW_UP_NOTE,
 	ASSISTANT_STALE_LEAD_NOTE,
+	assistantFollowUpDueAt,
+	assistantFollowUpTitle,
 	buildAssistantAnswer,
 	getAttentionDigest,
 } from "../services/assistant";
 import { classifyQuestion } from "../services/assistant-intent";
 import {
 	completeLeadTask,
+	createLeadTask,
 	getTaskProspectAgentId,
 } from "../services/lead-tasks";
 import {
@@ -15,6 +21,7 @@ import {
 	canAgentAccessProspect,
 } from "../services/leads";
 import { isTypeSafeConfigured } from "../services/typesafe";
+import { db } from "../utils/db";
 import { hasAdminAccess } from "../utils/user-roles";
 import { protectedProcedure, router } from "../utils/trpc";
 
@@ -54,6 +61,10 @@ const executeInput = z.discriminatedUnion("type", [
 		type: z.literal("add_lead_note"),
 		prospectId: z.string().uuid(),
 	}),
+	z.object({
+		type: z.literal("create_lead_task"),
+		prospectId: z.string().uuid(),
+	}),
 ]);
 
 async function assertCanManageTask(
@@ -74,7 +85,7 @@ async function assertCanManageTask(
 	}
 }
 
-async function assertCanNoteProspect(
+async function assertCanActOnProspect(
 	user: { id: string; role?: string | null; roles?: string[] | null },
 	prospectId: string,
 ) {
@@ -85,7 +96,7 @@ async function assertCanNoteProspect(
 	if (!allowed) {
 		throw new TRPCError({
 			code: "FORBIDDEN",
-			message: "You can only note leads you own or follow",
+			message: "You can only act on leads you own or follow",
 		});
 	}
 }
@@ -148,7 +159,7 @@ export const assistantRouter = router({
 			}
 
 			if (input.type === "add_lead_note") {
-				await assertCanNoteProspect(user, input.prospectId);
+				await assertCanActOnProspect(user, input.prospectId);
 				const { note, prospect } = await addAgentProspectNote(
 					input.prospectId,
 					ASSISTANT_STALE_LEAD_NOTE,
@@ -168,6 +179,48 @@ export const assistantRouter = router({
 					type: input.type,
 					message: `Logged a touchpoint note on “${prospect.name}”.`,
 					noteId: note.id,
+					prospectId: prospect.id,
+				};
+			}
+
+			if (input.type === "create_lead_task") {
+				await assertCanActOnProspect(user, input.prospectId);
+				const [prospect] = await db
+					.select({ id: prospects.id, name: prospects.name })
+					.from(prospects)
+					.where(eq(prospects.id, input.prospectId))
+					.limit(1);
+				if (!prospect) {
+					throw new TRPCError({
+						code: "NOT_FOUND",
+						message: "Lead not found",
+					});
+				}
+				const task = await createLeadTask(
+					{
+						prospectId: prospect.id,
+						title: assistantFollowUpTitle(prospect.name),
+						taskType: "follow_up",
+						priority: "high",
+						dueDate: assistantFollowUpDueAt(),
+						assignedTo: user.id,
+						notes: ASSISTANT_STALE_LEAD_FOLLOW_UP_NOTE,
+					},
+					user.id,
+				);
+				console.log("🤖 assistant.execute", {
+					userId: user.id,
+					type: input.type,
+					prospectId: prospect.id,
+					taskId: task.id,
+					ok: true,
+					ms: Date.now() - startedAt,
+				});
+				return {
+					ok: true as const,
+					type: input.type,
+					message: `Created follow-up “${task.title}” for “${prospect.name}”.`,
+					taskId: task.id,
 					prospectId: prospect.id,
 				};
 			}
