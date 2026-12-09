@@ -15,12 +15,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -57,7 +51,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
 	RiAddLine,
 	RiAlertLine,
-	RiFileDownloadLine,
 	RiFileUploadLine,
 	RiCalendarLine,
 	RiCheckLine,
@@ -76,7 +69,6 @@ import {
 	RiSearchLine,
 	RiUserLine,
 } from "@remixicon/react";
-import { FileSpreadsheet, FileText } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useRedirectUnauthenticated } from "@/hooks/use-redirect-unauthenticated";
@@ -99,12 +91,6 @@ import {
 } from "@/app/admin/leads/_components/lead-constants";
 import { StageBadge, StatusBadge } from "@/app/admin/leads/_components/lead-ui";
 import { LeadContactInfoCard } from "@/app/admin/leads/_components/lead-contact-info-card";
-import {
-	exportProspectsToCsv,
-	exportProspectsToExcelHtml,
-	prospectsToExportRows,
-	type CrmExportProspect,
-} from "./_utils/crm-export";
 import { LeadTasksCard } from "@/app/admin/leads/_components/lead-tasks-card";
 import { TodayTasksWidget } from "@/app/admin/leads/_components/today-tasks-widget";
 import { TagSelector } from "@/components/tag-selector";
@@ -266,7 +252,6 @@ export default function CRMPage() {
 		null,
 	);
 	const [isImportOpen, setIsImportOpen] = useState(false);
-	const [isExporting, setIsExporting] = useState(false);
 	const itemsPerPage = 10;
 
 	// Projects not needed on create form anymore; keep tags + agents for create/detail
@@ -347,69 +332,6 @@ export default function CRMPage() {
 
 	const importMode: AgentCrmImportMode =
 		activeTab === "company" ? "company_unclaimed" : "personal_assigned";
-
-	const exportListParams = useMemo(
-		() => ({
-			search: debouncedSearch || undefined,
-			stage: stageFilter === "all" ? undefined : stageFilter,
-			tagId: categoryFilter === "all" ? undefined : categoryFilter,
-			status: statusFilter === "all" ? undefined : statusFilter,
-			leadType:
-				activeTab === "company" ? ("company" as const) : ("personal" as const),
-			includeCompanyLeads: activeTab === "company",
-			filterAgentId:
-				agentFilter === "all"
-					? undefined
-					: agentFilter === "__unassigned__"
-						? ("__unassigned__" as const)
-						: agentFilter,
-			page: 1,
-			limit: 5000,
-			forExport: true as const,
-		}),
-		[
-			debouncedSearch,
-			stageFilter,
-			categoryFilter,
-			statusFilter,
-			agentFilter,
-			activeTab,
-		],
-	);
-
-	const handleExportProspects = useCallback(
-		async (format: "csv" | "excel") => {
-			if (isExporting || !session) return;
-			setIsExporting(true);
-			try {
-				const data = await trpcUtils.crm.list.fetch(exportListParams);
-				const rows = prospectsToExportRows(
-					data.prospects as CrmExportProspect[],
-				);
-				if (rows.length === 0) {
-					toast.error("No prospects to export for the current filters.");
-					return;
-				}
-				const baseName =
-					activeTab === "company"
-						? "crm_company_leads_export"
-						: "crm_my_leads_export";
-				if (format === "csv") exportProspectsToCsv(rows, baseName);
-				else exportProspectsToExcelHtml(rows, baseName);
-				if (data.pagination.total > 5000) {
-					toast.message("Export limit", {
-						description:
-							"Only the first 5,000 matching rows were exported. Narrow filters and export again if needed.",
-					});
-				}
-			} catch (e) {
-				toast.error(e instanceof Error ? e.message : "Export failed");
-			} finally {
-				setIsExporting(false);
-			}
-		},
-		[activeTab, exportListParams, isExporting, session, trpcUtils],
-	);
 
 	// Form setup
 	const form = useForm<ProspectFormValues>({
@@ -953,69 +875,6 @@ export default function CRMPage() {
 								</TooltipTrigger>
 								<TooltipContent>Import CSV</TooltipContent>
 							</Tooltip>
-							<div className="h-5 w-px bg-border" />
-							<DropdownMenu>
-								<DropdownMenuTrigger asChild>
-									<span
-										className={
-											isLoadingProspects || isExporting
-												? "pointer-events-none inline-flex opacity-50"
-												: "inline-flex"
-										}
-									>
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<Button
-													type="button"
-													size="icon"
-													variant="ghost"
-													className="h-9 w-9 rounded-none p-0 text-muted-foreground hover:text-foreground"
-													disabled={isLoadingProspects || isExporting}
-													aria-label="Export prospects"
-												>
-													<RiFileDownloadLine size={16} aria-hidden />
-												</Button>
-											</TooltipTrigger>
-											<TooltipContent>Export CSV or Excel</TooltipContent>
-										</Tooltip>
-									</span>
-								</DropdownMenuTrigger>
-								<DropdownMenuContent
-									align="end"
-									className="w-fit min-w-0 p-0"
-								>
-									<div className="flex items-center gap-0 p-0">
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<DropdownMenuItem
-													disabled={isLoadingProspects || isExporting}
-													onSelect={() => {
-														void handleExportProspects("csv");
-													}}
-													className="h-9 w-9 justify-center gap-0 !px-0 !py-0"
-												>
-													<FileText size={15} aria-hidden />
-												</DropdownMenuItem>
-											</TooltipTrigger>
-											<TooltipContent>Export CSV</TooltipContent>
-										</Tooltip>
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<DropdownMenuItem
-													disabled={isLoadingProspects || isExporting}
-													onSelect={() => {
-														void handleExportProspects("excel");
-													}}
-													className="h-9 w-9 justify-center gap-0 !px-0 !py-0"
-												>
-													<FileSpreadsheet size={15} aria-hidden />
-												</DropdownMenuItem>
-											</TooltipTrigger>
-											<TooltipContent>Export Excel</TooltipContent>
-										</Tooltip>
-									</div>
-								</DropdownMenuContent>
-							</DropdownMenu>
 						</div>
 						<div className="inline-flex items-center rounded-md border border-border/70 bg-background p-1 shadow-sm">
 							<Button

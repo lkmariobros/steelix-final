@@ -195,7 +195,7 @@ export function CrmImportDialog({
 					</DialogTitle>
 					<DialogDescription className="text-left text-sm leading-relaxed">
 						First row must be the header with column names below (matching an
-						export from Admin or CRM works). Column names are{" "}
+						export from Admin works). Column names are{" "}
 						<strong>case-insensitive</strong>. Duplicates (email or phone already
 						in the system) are skipped. Imports as:{" "}
 						<strong>{modeLabel}</strong>.
