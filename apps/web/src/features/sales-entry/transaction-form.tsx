@@ -1,6 +1,16 @@
 "use client";
 
 import { Badge } from "@/components/badge";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useClientSide } from "@/hooks/use-client-side";
 import { useDocumentUpload } from "@/hooks/use-document-upload"; // Issue #3 Fix
@@ -10,7 +20,7 @@ import { trpc } from "@/utils/trpc";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Loader2, Save } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -24,8 +34,11 @@ import {
 } from "./transaction-schema";
 import {
 	getCompletedSteps,
+	hasMeaningfulDraftData,
 	useTransactionFormState,
 } from "./utils/form-state";
+
+const SERVER_AUTOSAVE_MS = 2500;
 
 import { StepDetails } from "./steps/step-1-details";
 import { StepUpload } from "./steps/step-2-upload";
@@ -70,6 +83,7 @@ export function TransactionForm({
 		hasUnsavedChanges,
 		isHydratingTransaction,
 		serverTransactionStatus,
+		showRecoveryDialog,
 		updateStepData,
 		updateFormData,
 		goToStep,
@@ -78,10 +92,13 @@ export function TransactionForm({
 		resetForm,
 		clearAutoSave,
 		setIsLoading,
+		acceptRecoveredData,
+		declineRecoveredData,
 	} = useTransactionFormState(transactionId, mode);
 
 	const [isSaving, setIsSaving] = useState(false);
 	const isClient = useClientSide();
+	const serverAutosaveBusyRef = useRef(false);
 
 	// Issue #3 Fix: Use document upload hook for temp document migration
 	const { migrateDocuments, clearTempDocuments } =
@@ -314,6 +331,39 @@ export function TransactionForm({
 		}
 	}, [handleSaveDraft, goToNextStep]);
 
+	// Silent server draft autosave while the user fills fields (create/resume/draft edit).
+	useEffect(() => {
+		if (!isClient) return;
+		if (isHydratingTransaction || showRecoveryDialog) return;
+		if (serverTransactionStatus && serverTransactionStatus !== "draft") return;
+		if (!hasUnsavedChanges) return;
+		if (!hasMeaningfulDraftData(formData)) return;
+		if (isSaving || serverAutosaveBusyRef.current) return;
+
+		const timeoutId = window.setTimeout(() => {
+			if (serverAutosaveBusyRef.current) return;
+			serverAutosaveBusyRef.current = true;
+			void handleSaveDraft({ silent: true })
+				.catch(() => {
+					// Mutation already toasts; keep unsaved so close warns and retry can run.
+				})
+				.finally(() => {
+					serverAutosaveBusyRef.current = false;
+				});
+		}, SERVER_AUTOSAVE_MS);
+
+		return () => window.clearTimeout(timeoutId);
+	}, [
+		isClient,
+		isHydratingTransaction,
+		showRecoveryDialog,
+		serverTransactionStatus,
+		hasUnsavedChanges,
+		formData,
+		isSaving,
+		handleSaveDraft,
+	]);
+
 	// Handle form submission
 	const handleSubmit = useCallback(async () => {
 		setIsLoading(true);
@@ -541,6 +591,26 @@ export function TransactionForm({
 				embedded ? "max-w-none px-5 py-5" : "max-w-4xl space-y-6 p-6",
 			)}
 		>
+			<AlertDialog open={showRecoveryDialog}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Restore unsaved transaction?</AlertDialogTitle>
+						<AlertDialogDescription>
+							We found details you entered earlier that were not finished. You
+							can continue from that draft or start a new transaction.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel onClick={declineRecoveredData}>
+							Start new
+						</AlertDialogCancel>
+						<AlertDialogAction onClick={acceptRecoveredData}>
+							Continue draft
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+
 			{!embedded ? (
 				<div className="flex items-center justify-between gap-3">
 					<div>

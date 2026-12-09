@@ -194,53 +194,51 @@ export function useTransactionFormState(
 		setHasUnsavedChanges(true);
 	}, [transactionId, mode]);
 
-	// Load saved form data from localStorage on mount (Issue #4 fix)
+	// Load saved form data from localStorage on mount (create flow only).
+	// Previously skipped mode==="create", so recovery never ran for New Transaction.
 	useEffect(() => {
-		if (!transactionId && mode !== "create") {
-			const savedData = localStorage.getItem(FORM_STORAGE_KEY);
-			const savedStep = localStorage.getItem(FORM_STEP_KEY);
+		if (transactionId || mode !== "create") return;
+		const savedData = localStorage.getItem(FORM_STORAGE_KEY);
+		const savedStep = localStorage.getItem(FORM_STEP_KEY);
 
-			if (savedData) {
-				try {
-					const parsedData = deserializeFormData(savedData);
-					const parsedStep = savedStep
-						? normalizeFormStep(Number.parseInt(savedStep, 10))
-						: 1;
+		if (savedData) {
+			try {
+				const parsedData = deserializeFormData(savedData);
+				const parsedStep = savedStep
+					? normalizeFormStep(Number.parseInt(savedStep, 10))
+					: 1;
 
-					// Check if there's meaningful data to recover
-					const hasData =
-						parsedData.marketType ||
-						parsedData.propertyData?.address ||
-						parsedData.clientData?.name;
+				const hasData =
+					parsedData.marketType ||
+					parsedData.propertyData?.address ||
+					parsedData.propertyData?.price ||
+					parsedData.clientData?.name ||
+					parsedData.projectName ||
+					parsedData.unitNo;
 
-					if (hasData) {
-						// Store recovered data for user decision
-						setRecoveredData({ data: parsedData, step: parsedStep });
-						setShowRecoveryDialog(true);
-					}
-				} catch (error) {
-					if (process.env.NODE_ENV === "development") {
-						console.error("Failed to parse saved form data:", error);
-					}
-					// Clear corrupted data
-					localStorage.removeItem(FORM_STORAGE_KEY);
-					localStorage.removeItem(FORM_STEP_KEY);
+				if (hasData) {
+					setRecoveredData({ data: parsedData, step: parsedStep });
+					setShowRecoveryDialog(true);
 				}
+			} catch (error) {
+				if (process.env.NODE_ENV === "development") {
+					console.error("Failed to parse saved form data:", error);
+				}
+				localStorage.removeItem(FORM_STORAGE_KEY);
+				localStorage.removeItem(FORM_STEP_KEY);
 			}
 		}
 	}, [transactionId, mode]);
 
-	// Auto-save to localStorage when form data changes (Issue #4 fix)
+	// Browser buffer only — keep hasUnsavedChanges true until a server draft save.
 	useEffect(() => {
-		if (!transactionId && hasUnsavedChanges) {
-			const timeoutId = setTimeout(() => {
-				localStorage.setItem(FORM_STORAGE_KEY, serializeFormData(formData));
-				localStorage.setItem(FORM_STEP_KEY, currentStep.toString());
-				setHasUnsavedChanges(false);
-			}, 1000); // Debounce auto-save by 1 second
+		if (transactionId || !hasUnsavedChanges) return;
+		const timeoutId = setTimeout(() => {
+			localStorage.setItem(FORM_STORAGE_KEY, serializeFormData(formData));
+			localStorage.setItem(FORM_STEP_KEY, currentStep.toString());
+		}, 1000);
 
-			return () => clearTimeout(timeoutId);
-		}
+		return () => clearTimeout(timeoutId);
 	}, [formData, hasUnsavedChanges, transactionId, currentStep]);
 
 	// Accept recovered data (Issue #4 fix)
@@ -405,6 +403,27 @@ export function useTransactionFormState(
 		acceptRecoveredData,
 		declineRecoveredData,
 	};
+}
+
+/** Enough filled fields to justify creating/updating a server draft. */
+export function hasMeaningfulDraftData(
+	data: Partial<CompleteTransactionData>,
+): boolean {
+	// Ignore wizard defaults (primary + sale) so opening New Transaction alone
+	// does not allocate a case number.
+	return Boolean(
+		data.projectName?.trim() ||
+			data.unitNo?.trim() ||
+			data.propertyData?.address?.trim() ||
+			(data.propertyData?.price != null && data.propertyData.price > 0) ||
+			(data.propertyData?.nettPrice != null &&
+				data.propertyData.nettPrice > 0) ||
+			data.clientData?.name?.trim() ||
+			(data.commissionAmount != null && data.commissionAmount > 0) ||
+			(data.commissionValue != null && data.commissionValue > 0) ||
+			(data.marketType != null && data.marketType !== "primary") ||
+			(data.transactionType != null && data.transactionType !== "sale"),
+	);
 }
 
 // Progress calculation
