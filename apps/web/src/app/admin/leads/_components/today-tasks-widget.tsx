@@ -210,6 +210,11 @@ export function TodayTasksWidget({
 											</span>
 										</span>
 									</div>
+									{task.createdByName ? (
+										<p className="truncate text-muted-foreground text-xs">
+											Created by {task.createdByName}
+										</p>
+									) : null}
 								</div>
 							</div>
 

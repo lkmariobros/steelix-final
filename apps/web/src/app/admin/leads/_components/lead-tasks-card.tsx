@@ -491,6 +491,14 @@ export function LeadTasksCard({ leadId }: { leadId: string }) {
 													<RiCalendar2Line className="size-3" />
 													{formatDue(task.dueDate)}
 												</span>
+												{task.createdByName ? (
+													<>
+														<span className="text-muted-foreground">·</span>
+														<span className="text-muted-foreground">
+															Created by {task.createdByName}
+														</span>
+													</>
+												) : null}
 											</div>
 											{task.notes && (
 												<p className="mt-1 line-clamp-2 break-words text-muted-foreground text-xs">

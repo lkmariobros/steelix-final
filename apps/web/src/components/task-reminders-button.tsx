@@ -199,6 +199,9 @@ export function TaskRemindersButton() {
 												<p className="mt-0.5 text-muted-foreground text-xs">
 													Lead: {task.prospectName ?? "—"} ·{" "}
 													{TASK_TYPE_LABELS[task.taskType as TaskType]}
+													{task.createdByName
+														? ` · Created by ${task.createdByName}`
+														: ""}
 												</p>
 												<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
 													{task.isOverdue ? (
