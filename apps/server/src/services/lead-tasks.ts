@@ -65,7 +65,7 @@ export async function getTasksForLead(prospectId: string): Promise<LeadTask[]> {
       t.created_at,
       t.updated_at,
       au.name                              AS assigned_to_name,
-      cu.name                              AS created_by_name
+      COALESCE(NULLIF(TRIM(cu.nick_name), ''), cu.name) AS created_by_name
     FROM  public.lead_tasks t
     LEFT JOIN public."user" au ON au.id = t.assigned_to
     LEFT JOIN public."user" cu ON cu.id = t.created_by
@@ -100,7 +100,7 @@ export async function getTodaysTasks(): Promise<LeadTask[]> {
       t.created_at,
       t.updated_at,
       au.name                              AS assigned_to_name,
-      cu.name                              AS created_by_name
+      COALESCE(NULLIF(TRIM(cu.nick_name), ''), cu.name) AS created_by_name
     FROM  public.lead_tasks t
     LEFT JOIN public.prospects p  ON p.id  = t.prospect_id
     LEFT JOIN public."user"    au ON au.id = t.assigned_to
@@ -134,7 +134,7 @@ export async function getUpcomingTasks(days = 7): Promise<LeadTask[]> {
       t.created_at,
       t.updated_at,
       au.name                              AS assigned_to_name,
-      cu.name                              AS created_by_name
+      COALESCE(NULLIF(TRIM(cu.nick_name), ''), cu.name) AS created_by_name
     FROM  public.lead_tasks t
     LEFT JOIN public.prospects p  ON p.id  = t.prospect_id
     LEFT JOIN public."user"    au ON au.id = t.assigned_to
@@ -322,7 +322,7 @@ export async function getTasksForAgentToday(
       t.created_at,
       t.updated_at,
       au.name                              AS assigned_to_name,
-      cu.name                              AS created_by_name
+      COALESCE(NULLIF(TRIM(cu.nick_name), ''), cu.name) AS created_by_name
     FROM  public.lead_tasks t
     INNER JOIN public.prospects p ON p.id = t.prospect_id
     LEFT JOIN public."user"    au ON au.id = t.assigned_to
@@ -362,7 +362,7 @@ export async function getTasksForAgentReminders(
       t.created_at,
       t.updated_at,
       au.name                              AS assigned_to_name,
-      cu.name                              AS created_by_name
+      COALESCE(NULLIF(TRIM(cu.nick_name), ''), cu.name) AS created_by_name
     FROM  public.lead_tasks t
     INNER JOIN public.prospects p ON p.id = t.prospect_id
     LEFT JOIN public."user"    au ON au.id = t.assigned_to
@@ -404,7 +404,7 @@ export async function getOpenTasksForAgentBefore(
       t.created_at,
       t.updated_at,
       au.name                              AS assigned_to_name,
-      cu.name                              AS created_by_name
+      COALESCE(NULLIF(TRIM(cu.nick_name), ''), cu.name) AS created_by_name
     FROM  public.lead_tasks t
     INNER JOIN public.prospects p ON p.id = t.prospect_id
     LEFT JOIN public."user"    au ON au.id = t.assigned_to
