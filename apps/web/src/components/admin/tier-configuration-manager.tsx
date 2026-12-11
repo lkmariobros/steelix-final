@@ -19,7 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { TierBadge } from "@/components/agent-tier/tier-badge"
-import { LeadershipLadderRatesCard } from "@/components/admin/leadership-ladder-rates-card"
+import Link from "next/link"
 import { PromotionProposalsCard } from "@/components/admin/promotion-proposals-card"
 import { useUserRole } from "@/contexts/user-role-context"
 import { TIER_ORDER, TIER_COLORS, type AgentTier } from "@/lib/agent-tier-config"
@@ -107,7 +107,15 @@ export function TierConfigurationManager() {
 
   return (
     <div className="space-y-6">
-      <LeadershipLadderRatesCard />
+      <Alert>
+        <AlertDescription>
+          Leadership ladder rates have moved to{" "}
+          <Link href="/admin/commission-schemes" className="font-medium underline">
+            Primary Commission Setting
+          </Link>
+          .
+        </AlertDescription>
+      </Alert>
       <PromotionProposalsCard />
 
       <Alert>

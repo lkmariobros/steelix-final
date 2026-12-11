@@ -10,6 +10,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/alert-dialog";
+import { LeadershipLadderRatesCard } from "@/components/admin/leadership-ladder-rates-card";
 import { HeaderActions } from "@/components/header-actions";
 import { Separator } from "@/components/separator";
 import { SidebarTrigger } from "@/components/sidebar";
@@ -166,6 +167,8 @@ export default function CommissionSchemesAdminPage() {
 							New Scheme
 						</Button>
 					</div>
+
+					<LeadershipLadderRatesCard />
 
 					<Card className="overflow-hidden">
 						<div className="flex flex-col gap-2 border-b px-4 py-3">
