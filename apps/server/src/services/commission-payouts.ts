@@ -217,6 +217,33 @@ function applySstToShare(opts: {
 }
 
 /**
+ * New Project: one agent's commission on their share, BEFORE SST.
+ * = nett share × scheme %. On an Inc-SST scheme the % already contains SST,
+ * so the SST portion is taken out. This is the leadership bonus base.
+ */
+export function primaryShareBeforeSst(opts: {
+	nettShare: number;
+	commissionPercent: number;
+	incSst: boolean;
+	sstPercent: number;
+}): number {
+	if (!Number.isFinite(opts.nettShare) || !Number.isFinite(opts.commissionPercent)) {
+		return 0;
+	}
+	const calc = calculateSchemeCommission({
+		nettPrice: opts.nettShare,
+		commissionPercent: opts.commissionPercent,
+		incSst: opts.incSst,
+		sstPercent: opts.sstPercent,
+		sstBorneBy: "agent",
+	});
+	const before = opts.incSst
+		? calc.baseCommission - calc.sstAmount
+		: calc.baseCommission;
+	return round2(Math.max(0, before));
+}
+
+/**
  * Creates payout rows when a transaction is Verified or Converted.
  * Explodes co-agent + Devots company share rows. Idempotent per transaction.
  */
@@ -535,6 +562,8 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 	}
 
 	// Leadership Bonus: New Project only (never Subsale/Rental).
+	// Base = each agent's own share BEFORE SST (nett share × scheme %); the 8% SST
+	// deduction on the bonus itself is applied in the ladder (leadership-bonus.ts).
 	if (
 		(status === "verified" || status === "converted" || status === "approved") &&
 		isPrimary
@@ -548,6 +577,8 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 						eq(commissionPayouts.transactionId, tx.id),
 						eq(commissionPayouts.isCompanyShare, false),
 						eq(commissionPayouts.payoutType, "negotiator"),
+						// Voided/cancelled payout rows earn no bonus.
+						sql`${commissionPayouts.status} not in ('voided', 'cancelled')`,
 					),
 				);
 			const targets =
@@ -556,24 +587,27 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 					: [
 							{
 								payeeAgentId: tx.agentId,
-								netCommission: String(netN),
-								grossCommission: String(grossN),
+								nettPrice: String(nett),
+								commissionPercent: String(pctN),
 							},
 						];
 
 			for (const row of targets) {
 				if (!row.payeeAgentId) continue;
-				const agentNet = Number(row.netCommission);
-				if (agentNet <= 0) continue;
+				const baseBeforeSst = primaryShareBeforeSst({
+					nettShare: Number(row.nettPrice),
+					commissionPercent: Number(row.commissionPercent),
+					incSst,
+					sstPercent: sstPct,
+				});
+				if (baseBeforeSst <= 0) continue;
 				await recordSecondaryLeadershipBonus(
 					{ ...tx, agentId: row.payeeAgentId },
 					{
 						marketType: "primary",
-						grossCommission: Number(row.grossCommission ?? agentNet),
-						agentNetCommission: agentNet,
+						grossCommission: baseBeforeSst,
+						agentNetCommission: baseBeforeSst,
 						agentSharePercent: 100,
-						companyShare: breakdown?.companyShare,
-						leadershipBonus: breakdown?.leadershipBonus,
 					},
 				);
 			}

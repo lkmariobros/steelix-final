@@ -17,6 +17,10 @@ import {
 	recordLeadershipBonusForTransaction,
 	toLeadershipBreakdownSnapshot,
 } from "./leadership-bonus";
+import {
+	primaryShareBeforeSst,
+	resolveCoAgentShares,
+} from "./commission-payouts";
 import { resolveTierConfig } from "./tier-config";
 
 type TxRow = typeof transactions.$inferSelect;
@@ -192,13 +196,29 @@ export async function buildPrimaryCommissionPatch(
 	const overrideGrossCommission = 0;
 	const overrideNetCommission = 0;
 
-	// Leadership Bonus is part of the main Primary case calculation:
-	// base = scheme agent receivable; rates = admin-entered ladder %.
-	const lbCalc = await calculateLeadershipBonusForSeller(
-		tx.agentId,
-		breakdown.agentNetCommission,
-	);
-	const leadershipBonus = toLeadershipBreakdownSnapshot(lbCalc);
+	// Leadership Bonus preview (estimate; real rows are written at conversion):
+	// one chain per agent share, base = that share BEFORE SST, 8% SST off each bonus.
+	// The Devots/office share gets no bonus.
+	const lbParts: Array<{
+		downlineAgentId: string;
+		result: Awaited<ReturnType<typeof calculateLeadershipBonusForSeller>>;
+	}> = [];
+	for (const share of resolveCoAgentShares(tx)) {
+		if (share.isCompany || !share.agentId) continue;
+		const base = primaryShareBeforeSst({
+			// Same rounding as the payout row's nett share.
+			nettShare: Math.round(nettPrice * (share.percent / 100) * 100) / 100,
+			commissionPercent: tier.commissionPercent,
+			incSst: scheme.incSst,
+			sstPercent: scheme.sstPercent,
+		});
+		if (base <= 0) continue;
+		lbParts.push({
+			downlineAgentId: share.agentId,
+			result: await calculateLeadershipBonusForSeller(share.agentId, base),
+		});
+	}
+	const leadershipBonus = toLeadershipBreakdownSnapshot(lbParts);
 
 	return {
 		commissionType: "percentage" as const,

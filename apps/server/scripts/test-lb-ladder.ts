@@ -7,6 +7,7 @@ import {
 	type LadderChainNode,
 	LeadershipRatesMissingError,
 	allocateLadder,
+	deductLbSst,
 	isRecalculable,
 	valueAtDate,
 } from "../src/services/leadership-ladder.ts";
@@ -199,6 +200,33 @@ function sameList(a: number[], b: number[]) {
 	} as unknown as Parameters<typeof recordLeadershipBonusForTransaction>[0];
 	const res = await recordLeadershipBonusForTransaction(fakeVerified, { marketType: "primary", agentNetCommission: 1000 });
 	check("verified (no completion date) records nothing", res === null);
+}
+
+// 8% SST deducted from each bonus (Elson, 10 Dec 2026: 750 -> 690)
+{
+	check("750 - 8% SST = 690", deductLbSst(75_000).netSen === 69_000);
+	check("SST on 0 is 0", deductLbSst(0).netSen === 0 && deductLbSst(0).sstSen === 0);
+	check("SST rounds half-up to the sen", deductLbSst(124_993).sstSen === 9_999);
+}
+
+// Worked example P001024: nett share commission before SST RM 4,805.00 each for
+// Cheah (Sales Leader, closes) and Hwang (Advisor, closes); upline Yew Ann Li (Supreme).
+{
+	const net = (base: number, c: LadderChainNode[]) =>
+		allocateLadder(base, c, RATES).allocations.map(
+			(a) => deductLbSst(a.amountSen).netSen / 100,
+		);
+	const cheah = net(4805, [
+		{ agentId: "cheah", tier: "sales_leader", active: true },
+		{ agentId: "yew", tier: "supreme_leader", active: true },
+	]);
+	check("P001024 Cheah own 5% = 221.03, Yew 21% = 928.33", sameList(cheah, [221.03, 928.33]), JSON.stringify(cheah));
+	const hwang = net(4805, [
+		{ agentId: "hwang", tier: "advisor", active: true },
+		{ agentId: "yew", tier: "supreme_leader", active: true },
+		{ agentId: "elson", tier: "supreme_leader", active: true },
+	]);
+	check("P001024 Hwang 0, Yew 26% = 1149.36 (ladder stops at Supreme; Elson not reached)", sameList(hwang, [0, 1149.36]), JSON.stringify(hwang));
 }
 
 console.log(`\n${n - failures}/${n} passed`);

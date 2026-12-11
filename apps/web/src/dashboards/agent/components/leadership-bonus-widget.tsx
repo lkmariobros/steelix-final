@@ -45,6 +45,10 @@ function PaymentRow({ payment }: { payment: LeadershipBonusPaymentBreakdown }) {
 	const detailBits = [payment.projectName, payment.unitNo]
 		.filter(Boolean)
 		.join(" · ");
+	// Bonuses from Dec 2026 have 8% SST deducted; older rows show base × rate only.
+	const beforeSst =
+		Math.round(payment.baseAmount * payment.effectiveRatePercent) / 100;
+	const hasSst = beforeSst - payment.bonusAmount > 0.01;
 
 	return (
 		<div className="rounded-xl border border-border/40 bg-background/60 px-3 py-3">
@@ -79,10 +83,16 @@ function PaymentRow({ payment }: { payment: LeadershipBonusPaymentBreakdown }) {
 			</div>
 			<p className="mt-2 rounded-lg bg-muted/50 px-2.5 py-1.5 font-mono text-[11px] text-foreground/85 tabular-nums">
 				{formatCurrency(payment.baseAmount)} × {payment.effectiveRatePercent}% ={" "}
+				{hasSst ? (
+					<>
+						{formatCurrency(beforeSst)} − 8% SST ={" "}
+					</>
+				) : null}
 				{formatCurrency(payment.bonusAmount)}
 			</p>
 			<p className="mt-1 text-[10px] text-muted-foreground">
-				Agent receivable × your effective rate on this case
+				Agent receivable (before SST) × your effective rate on this case
+				{hasSst ? ", less 8% SST" : ""}
 			</p>
 		</div>
 	);

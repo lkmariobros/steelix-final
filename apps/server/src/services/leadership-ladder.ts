@@ -92,6 +92,24 @@ export function valueAtDate<T>(
 	return first.previous ?? current;
 }
 
+/**
+ * SST deducted from every leadership bonus: fixed government rate
+ * (confirmed by Elson, 10 Dec 2026: bonus 750 → 750 − 8% = 690).
+ */
+export const LB_SST_DEDUCTION_PERCENT = 8;
+
+/** Split a bonus (sen) into SST and net. SST rounds half-up to the sen. */
+export function deductLbSst(
+	amountSen: number,
+	sstPercent: number = LB_SST_DEDUCTION_PERCENT,
+): { sstSen: number; netSen: number } {
+	if (!Number.isFinite(amountSen) || amountSen <= 0) {
+		return { sstSen: 0, netSen: 0 };
+	}
+	const sstSen = Math.round((amountSen * sstPercent) / 100);
+	return { sstSen, netSen: amountSen - sstSen };
+}
+
 /** Only unpaid, unapproved rows may be recalculated. Approved and paid rows are frozen. */
 export function isRecalculable(status: string): boolean {
 	return status === "pending";

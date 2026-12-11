@@ -6,7 +6,9 @@
  *
  * - Ladder: Advisor -> Sales Leader -> Team Leader -> Group Leader -> Supreme Leader (no Director).
  * - Rates: admin-entered per rank (Super Admin only). No defaults, no effective date, no timelock.
- * - Base: each closing agent's own commission share. Co-broke runs one chain per closer.
+ * - Base: each closing agent's own commission share BEFORE SST. Co-broke runs one chain
+ *   per closer; the Devots/office share gets none. 8% SST is deducted from each bonus
+ *   (agreed with Elson, 10 Dec 2026).
  * - Rank and active status: taken at the case completion date (tx.convertedAt).
  * - Saved snapshot per payout: case, person, rank, % applied, amount, approvedAt.
  *   Approved and paid rows are never recalculated.
@@ -26,10 +28,12 @@ import {
 	type HistoryChange,
 	type LadderChainNode,
 	type LadderResult,
+	LB_SST_DEDUCTION_PERCENT,
 	LEADERSHIP_RANK_ORDER,
 	LeadershipRatesMissingError,
 	allocateLadder,
 	buildLadderCumulative,
+	deductLbSst,
 	isRecalculable,
 	ladderRank,
 	rmToSen,
@@ -41,6 +45,7 @@ import {
 type TxRow = typeof transactions.$inferSelect;
 
 export {
+	LB_SST_DEDUCTION_PERCENT,
 	LEADERSHIP_RANK_ORDER,
 	buildLadderCumulative as buildCumulativePercents,
 	roundToSen,
@@ -69,6 +74,13 @@ export type LeadershipAllocation = {
 	rank: number;
 	/** Percent of base this person receives in this step (e.g. 2 for Group Leader step). */
 	effectiveRatePercent: number;
+	/** Bonus before the SST deduction (base × effective %). */
+	amountBeforeSstSen: number;
+	amountBeforeSstRm: number;
+	/** SST deducted from the bonus. */
+	sstSen: number;
+	sstRm: number;
+	/** Bonus paid to this person (after the SST deduction). */
 	amountSen: number;
 	amountRm: number;
 	claimedFromRank: number;
@@ -76,14 +88,19 @@ export type LeadershipAllocation = {
 };
 
 export type LeadershipCalculationResult = {
+	/** Agent's own commission share before SST. */
 	baseSen: number;
 	baseRm: number;
+	/** SST % deducted from each bonus (0 = none). */
+	sstDeductionPercent: number;
 	/** Admin-entered % for ranks 1..4: [Sales Leader, Team Leader, Group Leader, Supreme Leader]. */
 	ownTierPercents: number[];
 	/** Cumulative ceilings in % for ranks 0..4. */
 	cumulativePercents: number[];
 	allocations: LeadershipAllocation[];
+	/** Total paid out to the chain (after the SST deduction). */
 	allocatedSen: number;
+	/** Ladder % not claimed by anyone (before SST). */
 	unclaimedSen: number;
 };
 
@@ -96,18 +113,29 @@ export function tierRank(tier: string | null | undefined): number {
 function toLegacyResult(
 	res: LadderResult,
 	ownTierPercents: number[],
+	sstDeductionPercent: number,
 ): LeadershipCalculationResult {
 	let highest = 0;
+	let allocatedSen = 0;
 	const allocations: LeadershipAllocation[] = res.allocations.map((a) => {
 		const from = highest;
 		if (a.skipped === null) highest = a.rank;
+		const { sstSen, netSen } =
+			sstDeductionPercent > 0
+				? deductLbSst(a.amountSen, sstDeductionPercent)
+				: { sstSen: 0, netSen: a.amountSen };
+		allocatedSen += netSen;
 		return {
 			agentId: a.agentId,
 			tier: a.tier,
 			rank: a.rank,
 			effectiveRatePercent: a.effectivePercent,
-			amountSen: a.amountSen,
-			amountRm: a.amountRm,
+			amountBeforeSstSen: a.amountSen,
+			amountBeforeSstRm: a.amountRm,
+			sstSen,
+			sstRm: senToRm(sstSen),
+			amountSen: netSen,
+			amountRm: senToRm(netSen),
 			claimedFromRank: a.skipped === null ? from : highest,
 			claimedToRank: highest,
 		};
@@ -115,10 +143,11 @@ function toLegacyResult(
 	return {
 		baseSen: res.baseSen,
 		baseRm: res.baseRm,
+		sstDeductionPercent,
 		ownTierPercents: [...ownTierPercents],
 		cumulativePercents: res.cumulativePercents,
 		allocations,
-		allocatedSen: res.allocatedSen,
+		allocatedSen,
 		unclaimedSen: res.unallocatedSen,
 	};
 }
@@ -126,11 +155,13 @@ function toLegacyResult(
 /**
  * Pure allocation over an ordered chain (closing agent first).
  * ownTierPercents = admin %: [Sales Leader, Team Leader, Group Leader, Supreme Leader].
+ * sstDeductionPercent: SST taken off each bonus (default 0 = none; real payouts use 8%).
  */
 export function allocateLeadershipBonus(
 	baseRm: number,
 	chain: Array<{ agentId: string; tier: string; active?: boolean }>,
 	ownTierPercents: number[],
+	opts: { sstDeductionPercent?: number } = {},
 ): LeadershipCalculationResult {
 	const nodes: LadderChainNode[] = chain.map((c) => ({
 		agentId: c.agentId,
@@ -138,7 +169,7 @@ export function allocateLeadershipBonus(
 		active: c.active ?? true,
 	}));
 	const res = allocateLadder(baseRm, nodes, ownTierPercents);
-	return toLegacyResult(res, ownTierPercents);
+	return toLegacyResult(res, ownTierPercents, opts.sstDeductionPercent ?? 0);
 }
 
 /**
@@ -290,9 +321,14 @@ export function resolveAgentReceivableCommission(
 		: 0;
 }
 
+/**
+ * Real bonus for one closing agent's share.
+ * baseRm = that agent's own commission share BEFORE SST (agreed with Elson, Dec 2026).
+ * Each bonus then has 8% SST deducted.
+ */
 export async function calculateLeadershipBonusForSeller(
 	sellerAgentId: string,
-	agentReceivableRm: number,
+	baseRm: number,
 	asOf: Date = new Date(),
 ): Promise<LeadershipCalculationResult> {
 	const [ownTierPercents, chain] = await Promise.all([
@@ -300,9 +336,10 @@ export async function calculateLeadershipBonusForSeller(
 		getLeadershipChain(sellerAgentId, asOf),
 	]);
 	return allocateLeadershipBonus(
-		agentReceivableRm,
+		baseRm,
 		chain.map((n) => ({ agentId: n.agentId, tier: n.tier, active: n.active })),
 		ownTierPercents,
+		{ sstDeductionPercent: LB_SST_DEDUCTION_PERCENT },
 	);
 }
 
@@ -399,26 +436,44 @@ export async function recordLeadershipBonusForTransaction(
 
 /** Snapshot shape stored inside commissionBreakdown (main case calculation). */
 export function toLeadershipBreakdownSnapshot(
-	result: LeadershipCalculationResult,
+	input:
+		| LeadershipCalculationResult
+		| Array<{ downlineAgentId: string; result: LeadershipCalculationResult }>,
 ) {
-	const recipients = result.allocations
-		.filter((a) => a.amountSen > 0)
-		.map((a) => ({
-			agentId: a.agentId,
-			tier: a.tier,
-			bonusRate: a.effectiveRatePercent,
-			bonusAmount: a.amountRm,
-			claimedFromRank: a.claimedFromRank,
-			claimedToRank: a.claimedToRank,
-		}));
+	// One closing agent, or one entry per co-broke agent share.
+	const parts = Array.isArray(input)
+		? input
+		: [{ downlineAgentId: null as string | null, result: input }];
+	const recipients = parts.flatMap(({ downlineAgentId, result }) =>
+		result.allocations
+			.filter((a) => a.amountSen > 0)
+			.map((a) => ({
+				...(downlineAgentId ? { downlineAgentId } : {}),
+				fromBase: result.baseRm,
+				agentId: a.agentId,
+				tier: a.tier,
+				bonusRate: a.effectiveRatePercent,
+				bonusBeforeSst: a.amountBeforeSstRm,
+				sstAmount: a.sstRm,
+				bonusAmount: a.amountRm,
+				claimedFromRank: a.claimedFromRank,
+				claimedToRank: a.claimedToRank,
+			})),
+	);
+	const baseSen = parts.reduce((s, p) => s + p.result.baseSen, 0);
+	const allocatedSen = parts.reduce((s, p) => s + p.result.allocatedSen, 0);
+	const unclaimedSen = parts.reduce((s, p) => s + p.result.unclaimedSen, 0);
+	const ref = parts[0]?.result;
 	const first = recipients[0];
 	return {
-		fromAgentReceivable: result.baseRm,
-		fromCompanyShare: result.baseRm,
-		allocatedAmount: senToRm(result.allocatedSen),
-		unclaimedAmount: senToRm(result.unclaimedSen),
-		ownTierPercents: result.ownTierPercents,
-		cumulativePercents: result.cumulativePercents,
+		fromAgentReceivable: senToRm(baseSen),
+		fromCompanyShare: senToRm(baseSen),
+		baseBeforeSst: true,
+		sstDeductionPercent: ref?.sstDeductionPercent ?? 0,
+		allocatedAmount: senToRm(allocatedSen),
+		unclaimedAmount: senToRm(unclaimedSen),
+		ownTierPercents: ref?.ownTierPercents ?? [],
+		cumulativePercents: ref?.cumulativePercents ?? [],
 		recipients,
 		// Compatibility fields used by older UI / previews
 		...(first

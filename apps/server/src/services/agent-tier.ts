@@ -532,9 +532,9 @@ export async function getLeadershipBonusCalculationGuide() {
 	const [sl, tl, gl, su] = ownTierPercents;
 	return {
 		formula:
-			"Leadership Bonus = Downline agent receivable × your effective rate %",
+			"Leadership Bonus = Downline agent receivable (their share, before SST) × your effective rate % − 8% SST",
 		explanation:
-			"On each case, your effective rate is the unclaimed leadership tiers up to your rank (cumulative). Each tier is claimed once along the upline chain.",
+			"On each case, your effective rate is the unclaimed leadership tiers up to your rank (cumulative). Each tier is claimed once along the upline chain. 8% SST is then deducted from the bonus.",
 		ownTierRates: {
 			sales_leader: sl ?? 0,
 			team_leader: tl ?? 0,
