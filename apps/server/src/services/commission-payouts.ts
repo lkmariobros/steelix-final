@@ -573,7 +573,7 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 		isPrimary
 	) {
 		try {
-			const agentRows = await db
+			const allAgentRows = await db
 				.select()
 				.from(commissionPayouts)
 				.where(
@@ -581,12 +581,17 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 						eq(commissionPayouts.transactionId, tx.id),
 						eq(commissionPayouts.isCompanyShare, false),
 						eq(commissionPayouts.payoutType, "negotiator"),
-						// Voided/cancelled payout rows earn no bonus.
-						sql`${commissionPayouts.status} not in ('voided', 'cancelled')`,
 					),
 				);
+			// Voided/cancelled payout rows earn no bonus.
+			const agentRows = allAgentRows.filter(
+				(r) => r.status !== "voided" && r.status !== "cancelled",
+			);
+			// Case-agent-at-100% fallback ONLY when the case has no agent payout rows
+			// at all. If rows exist but all are voided/cancelled (e.g. P001024, P001026
+			// waiting for corrected payouts), no bonus until valid payouts exist.
 			const targets =
-				agentRows.length > 0
+				allAgentRows.length > 0
 					? agentRows
 					: [
 							{
