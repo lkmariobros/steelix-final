@@ -1211,11 +1211,17 @@ export const adminRouter = router({
 					paidAt: new Date(),
 					updatedAt: new Date(),
 				})
-				.where(eq(leadershipBonusPayments.id, input.paymentId))
+				.where(
+					and(
+						eq(leadershipBonusPayments.id, input.paymentId),
+						// Only approved rows (approval already requires a converted case).
+						eq(leadershipBonusPayments.status, "approved"),
+					),
+				)
 				.returning();
 
 			if (!updated) {
-				throw new Error("Payment not found");
+				throw new Error("Payment not found or not approved");
 			}
 
 			return updated;

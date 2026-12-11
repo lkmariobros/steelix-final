@@ -31,6 +31,7 @@ import {
 	cancelUnpaidLeadershipBonus,
 } from "./leadership-bonus";
 import { writeRecordLog } from "./record-log";
+import { normalizeTransactionStatus } from "../utils/transaction-status";
 import { db } from "../utils/db";
 
 type TxRow = typeof transactions.$inferSelect;
@@ -1236,6 +1237,31 @@ export async function addPayoutPaymentAdmin(opts: {
 }
 
 export async function approveLeadershipBonusAdmin(paymentId: string) {
+	// A bonus is earned only on a converted case (agreed with Elson, Dec 2026).
+	const [row] = await db
+		.select({
+			status: transactions.status,
+			convertedAt: transactions.convertedAt,
+			caseNo: transactions.caseNo,
+		})
+		.from(leadershipBonusPayments)
+		.innerJoin(
+			transactions,
+			eq(leadershipBonusPayments.transactionId, transactions.id),
+		)
+		.where(eq(leadershipBonusPayments.id, paymentId))
+		.limit(1);
+	if (!row) throw new Error("Leadership bonus not found or not pending");
+	if (
+		normalizeTransactionStatus(row.status) !== "converted" ||
+		!row.convertedAt
+	) {
+		const label = row.caseNo ? `Case ${row.caseNo}` : "This case";
+		throw new Error(
+			`${label} is not converted yet. Leadership bonus can only be approved after conversion.`,
+		);
+	}
+
 	const [updated] = await db
 		.update(leadershipBonusPayments)
 		.set({ status: "approved", approvedAt: new Date(), updatedAt: new Date() })
