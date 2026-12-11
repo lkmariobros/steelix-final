@@ -24,6 +24,7 @@ import {
 } from "../models/auth";
 import type { transactions } from "../models/transactions";
 import { db } from "../utils/db";
+import { normalizeTransactionStatus } from "../utils/transaction-status";
 import {
 	type HistoryChange,
 	type LadderChainNode,
@@ -367,7 +368,11 @@ export async function recordLeadershipBonusForTransaction(
 
 	// Hold until converted: rank and status are taken at the completion date,
 	// which only exists once the case is converted (agreed 3 Dec 2026).
-	if (!tx.convertedAt) return null;
+	// The status must be Converted now too: a case moved back keeps its old
+	// convertedAt, and must not earn a bonus while it is not converted.
+	if (!tx.convertedAt || normalizeTransactionStatus(tx.status) !== "converted") {
+		return null;
+	}
 
 	const existing = await db
 		.select({
@@ -505,6 +510,18 @@ export async function cancelLeadershipBonusForTransaction(
 		)
 		.returning({ id: leadershipBonusPayments.id });
 	return updated.length;
+}
+
+/**
+ * After any status change: if the case is no longer Converted, its unpaid bonus
+ * rows (pending/approved) are cancelled. Re-converting the case records them again.
+ */
+export async function cancelLeadershipBonusIfNotConverted(
+	tx: Pick<TxRow, "id" | "status"> | undefined | null,
+): Promise<number> {
+	if (!tx) return 0;
+	if (normalizeTransactionStatus(tx.status) === "converted") return 0;
+	return cancelUnpaidLeadershipBonus(tx.id);
 }
 
 /**

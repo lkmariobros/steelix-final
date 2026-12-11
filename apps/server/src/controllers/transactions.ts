@@ -24,6 +24,7 @@ import {
 	ensurePayoutsForApprovedTransaction,
 	recallPayoutsOnCaseRevoke,
 } from "../services/commission-payouts";
+import { cancelLeadershipBonusIfNotConverted } from "../services/leadership-bonus";
 import {
 	draftNeedsCaseNumber,
 	resolveCaseNumberPrefix,
@@ -176,6 +177,21 @@ async function recallPayoutsIfRevoked(
 		console.warn(
 			"recallPayoutsOnCaseRevoke:",
 			updated.caseNo ?? updated.id,
+			e instanceof Error ? e.message : e,
+		);
+	}
+}
+
+/** A case moved away from Converted loses its unpaid leadership bonus rows. */
+async function cancelBonusIfNotConverted(
+	updated: typeof transactions.$inferSelect | undefined,
+) {
+	try {
+		await cancelLeadershipBonusIfNotConverted(updated);
+	} catch (e) {
+		console.warn(
+			"cancelLeadershipBonusIfNotConverted:",
+			updated?.caseNo ?? updated?.id,
 			e instanceof Error ? e.message : e,
 		);
 	}
@@ -1298,6 +1314,7 @@ export const transactionsRouter = router({
 				id: ctx.session.user.id,
 				name: ctx.session.user.name,
 			});
+			await cancelBonusIfNotConverted(updatedTransaction);
 			return updatedTransaction;
 		}),
 
@@ -1352,6 +1369,7 @@ export const transactionsRouter = router({
 				id: ctx.session.user.id,
 				name: ctx.session.user.name,
 			});
+			await cancelBonusIfNotConverted(updatedTransaction);
 			return updatedTransaction;
 		}),
 

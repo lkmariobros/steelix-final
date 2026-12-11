@@ -200,6 +200,15 @@ function sameList(a: number[], b: number[]) {
 	} as unknown as Parameters<typeof recordLeadershipBonusForTransaction>[0];
 	const res = await recordLeadershipBonusForTransaction(fakeVerified, { marketType: "primary", agentNetCommission: 1000 });
 	check("verified (no completion date) records nothing", res === null);
+
+	// Moved back from Converted: old convertedAt stays, but status is Verified -> nothing (P001024).
+	const movedBack = {
+		...(fakeVerified as object),
+		status: "verified",
+		convertedAt: new Date("2026-11-25"),
+	} as unknown as Parameters<typeof recordLeadershipBonusForTransaction>[0];
+	const res2 = await recordLeadershipBonusForTransaction(movedBack, { marketType: "primary", agentNetCommission: 1000 });
+	check("verified with an old conversion date records nothing", res2 === null);
 }
 
 // 8% SST deducted from each bonus (Elson, 10 Dec 2026: 750 -> 690)

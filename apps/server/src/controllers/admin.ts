@@ -15,7 +15,10 @@ import {
 } from "../models/auth";
 import { transactions } from "../models/transactions";
 import { ensurePayoutsForApprovedTransaction } from "../services/commission-payouts";
-import { LEADERSHIP_RATE_TIERS } from "../services/leadership-bonus";
+import {
+	LEADERSHIP_RATE_TIERS,
+	cancelLeadershipBonusIfNotConverted,
+} from "../services/leadership-bonus";
 import { addTransactionMessage } from "../services/transaction-messages";
 import {
 	ensurePortalRecordLogTable,
@@ -413,6 +416,14 @@ export const adminRouter = router({
 					await ensurePayoutsForApprovedTransaction(updatedTransaction);
 				} catch (e) {
 					console.warn("ensurePayoutsForApprovedTransaction (converted):", e);
+				}
+			}
+			// Request moved the case away from Converted: cancel its unpaid bonus rows.
+			if (updatedTransaction && input.action === "approve") {
+				try {
+					await cancelLeadershipBonusIfNotConverted(updatedTransaction);
+				} catch (e) {
+					console.warn("cancelLeadershipBonusIfNotConverted:", e);
 				}
 			}
 
