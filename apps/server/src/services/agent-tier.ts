@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
 	AGENT_TIER_CONFIG,
@@ -476,8 +476,12 @@ export async function createLeadershipBonusPayment(
 
 /**
  * Get leadership bonus payments for an upline agent (with case + downline labels for calc UI).
+ * Cancelled rows are hidden unless `includeCancelled` is set (admin view keeps them).
  */
-export async function getLeadershipBonusPayments(uplineAgentId: string) {
+export async function getLeadershipBonusPayments(
+	uplineAgentId: string,
+	opts: { includeCancelled?: boolean } = {},
+) {
 	return await db
 		.select({
 			id: leadershipBonusPayments.id,
@@ -510,7 +514,14 @@ export async function getLeadershipBonusPayments(uplineAgentId: string) {
 			transactions,
 			eq(leadershipBonusPayments.transactionId, transactions.id),
 		)
-		.where(eq(leadershipBonusPayments.uplineAgentId, uplineAgentId))
+		.where(
+			opts.includeCancelled
+				? eq(leadershipBonusPayments.uplineAgentId, uplineAgentId)
+				: and(
+						eq(leadershipBonusPayments.uplineAgentId, uplineAgentId),
+						ne(leadershipBonusPayments.status, "cancelled"),
+					),
+		)
 		.orderBy(desc(leadershipBonusPayments.createdAt));
 }
 

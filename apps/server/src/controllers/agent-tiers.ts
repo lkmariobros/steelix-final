@@ -452,7 +452,9 @@ export const agentTiersRouter = router({
 	getAgentLeadershipBonusPayments: adminProcedure
 		.input(z.object({ agentId: z.string() }))
 		.query(async ({ input }) => {
-			return await getLeadershipBonusPayments(input.agentId);
+			return await getLeadershipBonusPayments(input.agentId, {
+				includeCancelled: true,
+			});
 		}),
 
 	// Get leadership bonus summary for current user (totals + how figure is calculated)
