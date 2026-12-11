@@ -26,7 +26,10 @@ import {
 	recordSecondaryLeadershipBonus,
 	type PrimaryOverrideLayerSnapshot,
 } from "./commission-calculation";
-import { cancelLeadershipBonusForTransaction } from "./leadership-bonus";
+import {
+	cancelLeadershipBonusForTransaction,
+	cancelUnpaidLeadershipBonus,
+} from "./leadership-bonus";
 import { writeRecordLog } from "./record-log";
 import { db } from "../utils/db";
 
@@ -1115,6 +1118,13 @@ export async function voidPayoutAdmin(opts: {
 		})
 		.where(eq(commissionPayouts.id, opts.id))
 		.returning();
+	// The bonus built on this agent's share goes with the payout (unpaid rows only).
+	if (!row.payout.isCompanyShare && row.payout.payeeAgentId) {
+		await cancelUnpaidLeadershipBonus(
+			row.payout.transactionId,
+			row.payout.payeeAgentId,
+		);
+	}
 	return updated;
 }
 
@@ -1138,6 +1148,13 @@ export async function cancelPayoutAdmin(opts: {
 		.delete(commissionPayouts)
 		.where(eq(commissionPayouts.id, opts.id))
 		.returning();
+	// The bonus built on this agent's share goes with the payout (unpaid rows only).
+	if (!row.payout.isCompanyShare && row.payout.payeeAgentId) {
+		await cancelUnpaidLeadershipBonus(
+			row.payout.transactionId,
+			row.payout.payeeAgentId,
+		);
+	}
 	return deleted;
 }
 

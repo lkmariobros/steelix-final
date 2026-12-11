@@ -487,7 +487,7 @@ export function toLeadershipBreakdownSnapshot(
 	};
 }
 
-/** Recall leadership bonus when a case is revoked. */
+/** Recall leadership bonus when a case is revoked (pending, approved and paid rows). */
 export async function cancelLeadershipBonusForTransaction(
 	transactionId: string,
 ): Promise<number> {
@@ -500,7 +500,35 @@ export async function cancelLeadershipBonusForTransaction(
 		.where(
 			and(
 				eq(leadershipBonusPayments.transactionId, transactionId),
-				inArray(leadershipBonusPayments.status, ["pending", "paid"]),
+				inArray(leadershipBonusPayments.status, ["pending", "approved", "paid"]),
+			),
+		)
+		.returning({ id: leadershipBonusPayments.id });
+	return updated.length;
+}
+
+/**
+ * Cancel bonus rows that have not been paid (pending or approved) for a case.
+ * With downlineAgentId: only the chain built on that agent's share.
+ * Paid rows are never touched here.
+ */
+export async function cancelUnpaidLeadershipBonus(
+	transactionId: string,
+	downlineAgentId?: string,
+): Promise<number> {
+	const updated = await db
+		.update(leadershipBonusPayments)
+		.set({
+			status: "cancelled",
+			updatedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(leadershipBonusPayments.transactionId, transactionId),
+				inArray(leadershipBonusPayments.status, ["pending", "approved"]),
+				...(downlineAgentId
+					? [eq(leadershipBonusPayments.downlineAgentId, downlineAgentId)]
+					: []),
 			),
 		)
 		.returning({ id: leadershipBonusPayments.id });
