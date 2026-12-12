@@ -760,13 +760,32 @@ export const crmRouter = router({
 					tagNames: prospectTagsData.map((t) => t.tag.name),
 				};
 			} catch (error: unknown) {
+				// Our own checks above (missing contact, agent not assignable): pass through as-is.
+				if (error instanceof TRPCError) throw error;
+
 				const err = error as {
 					message?: string;
 					code?: string;
-					cause?: { message?: string; code?: string };
+					constraint?: string;
+					cause?: { message?: string; code?: string; constraint?: string };
 					issues?: Array<{ path: (string | number)[]; message: string }>;
 				};
 				console.error("❌ CRM create error:", error);
+
+				// WhatsApp username already used by another lead (unique index).
+				const pgCode = err?.cause?.code ?? err?.code;
+				const constraint = err?.cause?.constraint ?? err?.constraint ?? "";
+				if (
+					pgCode === "23505" &&
+					(constraint.includes("whatsapp_username") ||
+						(err?.cause?.message ?? "").includes("whatsapp_username"))
+				) {
+					throw new TRPCError({
+						code: "CONFLICT",
+						message:
+							"This WhatsApp username already belongs to another lead. Search for it, or ask an admin.",
+					});
+				}
 
 				// Extract error message from error or its cause (Drizzle wraps PostgreSQL errors)
 				const errorMessage =
@@ -821,7 +840,11 @@ export const crmRouter = router({
 					throw new Error(`Validation error: ${validationErrors}`);
 				}
 
-				throw new Error(`Failed to create prospect: ${errorMessage}`);
+				// Never send raw database text to the browser; details stay in the server log above.
+				throw new TRPCError({
+					code: "INTERNAL_SERVER_ERROR",
+					message: "Could not create the lead. Please try again.",
+				});
 			}
 		}),
 

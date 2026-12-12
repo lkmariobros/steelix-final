@@ -9,9 +9,12 @@ import {
 	hasSuperAdminAccess,
 } from "./user-roles";
 
-/** Drizzle's "Failed query: <sql> params: <values>" leaks personal data, so never send it to the browser. */
+/**
+ * Drizzle's "Failed query: <sql> params: <values>" leaks personal data, so never send it to the browser.
+ * Matched anywhere in the message: some handlers prefix it (e.g. "Failed to create prospect: Failed query: …").
+ */
 function isRawDatabaseErrorMessage(message: string | undefined): boolean {
-	return Boolean(message && /^\s*Failed query:/i.test(message));
+	return Boolean(message && /Failed query:/i.test(message));
 }
 
 export const t = initTRPC.context<Context>().create({
