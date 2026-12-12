@@ -29,6 +29,7 @@ import {
 	updateProspectSchema,
 } from "../models/crm";
 import { getLeadActivityAdmin, importProspectsBulkForAgent, assignLeadAdmin, assertAssignableLeadAgent, buildAgentPersonalLeadsCondition, canAgentAccessProspect, fetchFollowersByProspectIds, getAgentsWithLeads, getProspectFollowers, isAgentProspectFollower, setProspectFollowers, setProspectTagIds, agentLeadDisplayNameSql, logActivity, logStageChanged } from "../services/leads";
+import { getPgErrorInfo } from "../services/agent-accounts";
 import { withPipelineStageSchemaRetry } from "../utils/pipeline-stage-schema";
 import { withProspectNotesSchemaRetry } from "../utils/prospect-notes-schema";
 import { db } from "../utils/db";
@@ -706,7 +707,16 @@ export const crmRouter = router({
 
 				const { agentId: assignedAgentId, tagIds, ...prospectFields } = input;
 
-				await assertAssignableLeadAgent(assignedAgentId);
+				try {
+					await assertAssignableLeadAgent(assignedAgentId);
+				} catch (e) {
+					// e.g. "Cannot assign to an inactive agent account": show it as-is.
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message:
+							e instanceof Error ? e.message : "Selected agent cannot be assigned",
+					});
+				}
 
 				const newProspect: InsertProspect & { agentId?: string | null } = {
 					...prospectFields,
@@ -766,19 +776,16 @@ export const crmRouter = router({
 				const err = error as {
 					message?: string;
 					code?: string;
-					constraint?: string;
-					cause?: { message?: string; code?: string; constraint?: string };
+					cause?: { message?: string; code?: string };
 					issues?: Array<{ path: (string | number)[]; message: string }>;
 				};
 				console.error("❌ CRM create error:", error);
 
 				// WhatsApp username already used by another lead (unique index).
-				const pgCode = err?.cause?.code ?? err?.code;
-				const constraint = err?.cause?.constraint ?? err?.constraint ?? "";
+				const pg = getPgErrorInfo(error);
 				if (
-					pgCode === "23505" &&
-					(constraint.includes("whatsapp_username") ||
-						(err?.cause?.message ?? "").includes("whatsapp_username"))
+					pg.code === "23505" &&
+					(pg.constraint ?? "").includes("whatsapp_username")
 				) {
 					throw new TRPCError({
 						code: "CONFLICT",
