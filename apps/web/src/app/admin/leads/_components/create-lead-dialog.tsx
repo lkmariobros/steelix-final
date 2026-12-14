@@ -111,18 +111,15 @@ export function CreateLeadDialog({
 			},
 		);
 
-	const hasBlockingDuplicate = !!dupeCheck?.emailTaken;
+	// Email and WhatsApp username must be unique (the database refuses duplicates).
+	const hasBlockingDuplicate =
+		!!dupeCheck?.emailTaken || !!dupeCheck?.whatsappUsernameTaken;
 
 	const createMutation = trpc.adminLeads.create.useMutation({
 		onSuccess: () => {
 			if (dupeCheck?.phoneTaken) {
 				toast.warning(
 					"Phone number already exists. Lead was still saved as requested.",
-				);
-			}
-			if (dupeCheck?.whatsappUsernameTaken) {
-				toast.warning(
-					"WhatsApp username already exists. Lead was still saved as requested.",
 				);
 			}
 			toast.success("Lead created successfully");
@@ -380,7 +377,7 @@ export function CreateLeadDialog({
 							{dupeCheck?.emailTaken
 								? "This lead cannot be saved because the email already exists."
 								: dupeCheck?.whatsappUsernameTaken
-									? "This WhatsApp username already exists. Saving is still allowed."
+									? "This lead cannot be saved because the WhatsApp username already belongs to another lead."
 									: "This phone number already exists. Saving is still allowed."}
 						</span>
 					</div>

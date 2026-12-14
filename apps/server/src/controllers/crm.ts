@@ -29,7 +29,7 @@ import {
 	updateProspectSchema,
 } from "../models/crm";
 import { getLeadActivityAdmin, importProspectsBulkForAgent, assignLeadAdmin, assertAssignableLeadAgent, buildAgentPersonalLeadsCondition, canAgentAccessProspect, fetchFollowersByProspectIds, getAgentsWithLeads, getProspectFollowers, isAgentProspectFollower, setProspectFollowers, setProspectTagIds, agentLeadDisplayNameSql, logActivity, logStageChanged } from "../services/leads";
-import { getPgErrorInfo } from "../services/agent-accounts";
+import { throwIfDuplicateWhatsappUsername } from "../utils/lead-errors";
 import { withPipelineStageSchemaRetry } from "../utils/pipeline-stage-schema";
 import { withProspectNotesSchemaRetry } from "../utils/prospect-notes-schema";
 import { db } from "../utils/db";
@@ -782,17 +782,7 @@ export const crmRouter = router({
 				console.error("❌ CRM create error:", error);
 
 				// WhatsApp username already used by another lead (unique index).
-				const pg = getPgErrorInfo(error);
-				if (
-					pg.code === "23505" &&
-					(pg.constraint ?? "").includes("whatsapp_username")
-				) {
-					throw new TRPCError({
-						code: "CONFLICT",
-						message:
-							"This WhatsApp username already belongs to another lead. Search for it, or ask an admin.",
-					});
-				}
+				throwIfDuplicateWhatsappUsername(error);
 
 				// Extract error message from error or its cause (Drizzle wraps PostgreSQL errors)
 				const errorMessage =
@@ -896,16 +886,23 @@ export const crmRouter = router({
 				effectiveUpdateData.stage = "first_follow_up";
 			}
 
-			const [updated] = await withPipelineStageSchemaRetry(() =>
-				db
-					.update(prospects)
-					.set({
-						...effectiveUpdateData,
-						updatedAt: new Date(),
-					})
-					.where(eq(prospects.id, id))
-					.returning(),
-			);
+			let updated: typeof prospects.$inferSelect;
+			try {
+				[updated] = await withPipelineStageSchemaRetry(() =>
+					db
+						.update(prospects)
+						.set({
+							...effectiveUpdateData,
+							updatedAt: new Date(),
+						})
+						.where(eq(prospects.id, id))
+						.returning(),
+				);
+			} catch (error) {
+				// WhatsApp username already used by another lead (unique index).
+				throwIfDuplicateWhatsappUsername(error);
+				throw error;
+			}
 
 			if (
 				effectiveUpdateData.stage !== undefined &&

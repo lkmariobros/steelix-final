@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { throwIfDuplicateWhatsappUsername } from "../utils/lead-errors";
 import {
 	prospectFieldsSchema,
 	pipelineStageSchema,
@@ -212,11 +213,16 @@ export const adminLeadsRouter = router({
 				});
 			}
 			const { tagIds, ...rest } = input;
-			return await createLeadAdmin({
-				...rest,
-				tagIds,
-				_actorId: ctx.session.user.id,
-			});
+			try {
+				return await createLeadAdmin({
+					...rest,
+					tagIds,
+					_actorId: ctx.session.user.id,
+				});
+			} catch (error) {
+				throwIfDuplicateWhatsappUsername(error);
+				throw error;
+			}
 		}),
 
 	/**
@@ -235,11 +241,16 @@ export const adminLeadsRouter = router({
 		.input(adminUpdateLeadInput)
 		.mutation(async ({ input, ctx }) => {
 			const { id, tagIds, ...fields } = input;
-			return await updateLeadAdmin(id, {
-				...fields,
-				tagIds,
-				_actorId: ctx.session.user.id,
-			});
+			try {
+				return await updateLeadAdmin(id, {
+					...fields,
+					tagIds,
+					_actorId: ctx.session.user.id,
+				});
+			} catch (error) {
+				throwIfDuplicateWhatsappUsername(error);
+				throw error;
+			}
 		}),
 
 	/**
