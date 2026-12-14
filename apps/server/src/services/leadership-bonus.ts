@@ -322,6 +322,20 @@ export function resolveAgentReceivableCommission(
 		: 0;
 }
 
+/** Agent codes of company (Devots/office) accounts used as co-agents on cases. */
+export const COMPANY_AGENT_CODES = ["DEVOTS"] as const;
+
+/** True for the Devots company account (never earns or passes on a bonus). */
+export async function isCompanyAccount(agentId: string): Promise<boolean> {
+	const [row] = await db
+		.select({ agentCode: user.agentCode })
+		.from(user)
+		.where(eq(user.id, agentId))
+		.limit(1);
+	const code = row?.agentCode?.trim().toUpperCase();
+	return !!code && (COMPANY_AGENT_CODES as readonly string[]).includes(code);
+}
+
 /**
  * Real bonus for one closing agent's share.
  * baseRm = that agent's own commission share BEFORE SST (agreed with Elson, Dec 2026).
@@ -332,13 +346,20 @@ export async function calculateLeadershipBonusForSeller(
 	baseRm: number,
 	asOf: Date = new Date(),
 ): Promise<LeadershipCalculationResult> {
-	const [ownTierPercents, chain] = await Promise.all([
+	const [ownTierPercents, chain, isCompany] = await Promise.all([
 		loadOwnTierPercents(),
 		getLeadershipChain(sellerAgentId, asOf),
+		isCompanyAccount(sellerAgentId),
 	]);
+	// The Devots/office share never earns a leadership bonus, even when it is
+	// keyed as a co-agent with its own account (agreed with Elson, Dec 2026).
 	return allocateLeadershipBonus(
 		baseRm,
-		chain.map((n) => ({ agentId: n.agentId, tier: n.tier, active: n.active })),
+		(isCompany ? [] : chain).map((n) => ({
+			agentId: n.agentId,
+			tier: n.tier,
+			active: n.active,
+		})),
 		ownTierPercents,
 		{ sstDeductionPercent: LB_SST_DEDUCTION_PERCENT },
 	);
