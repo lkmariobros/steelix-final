@@ -21,7 +21,11 @@ import {
 } from "../services/agent-tier";
 import { lockCommissionOnSubmit } from "../services/commission-calculation";
 import {
+	applyPayoutSyncForCaseEdit,
+	caseHasOnlyDeadPayouts,
 	ensurePayoutsForApprovedTransaction,
+	payoutSyncBlockedMessage,
+	planPayoutSyncForCaseEdit,
 	recallPayoutsOnCaseRevoke,
 } from "../services/commission-payouts";
 import { cancelLeadershipBonusIfNotConverted } from "../services/leadership-bonus";
@@ -471,6 +475,48 @@ function mapIncomingStatus(status: string): string {
 	return typeof n === "string" ? n : status;
 }
 
+/** Stable JSON for change detection (sorted keys; numeric strings as numbers). */
+function stableJson(value: unknown): string {
+	const norm = (v: unknown): unknown => {
+		if (v === undefined || v === "") return null;
+		if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) {
+			return Number(v);
+		}
+		if (Array.isArray(v)) return v.map(norm);
+		if (v && typeof v === "object" && !(v instanceof Date)) {
+			return Object.fromEntries(
+				Object.keys(v as Record<string, unknown>)
+					.sort()
+					.map((k) => [k, norm((v as Record<string, unknown>)[k])]),
+			);
+		}
+		return v ?? null;
+	};
+	return JSON.stringify(norm(value));
+}
+
+/**
+ * Does this edit change who is paid or their share? (split / co-agents / case agent)
+ * Only fields present in the edit are compared.
+ */
+function editChangesPayoutSplit(
+	current: typeof transactions.$inferSelect,
+	edit: Record<string, unknown>,
+): boolean {
+	const fields = [
+		"coBrokingData",
+		"isCoBroking",
+		"representationType",
+		"agentId",
+	] as const;
+	return fields.some(
+		(f) =>
+			f in edit &&
+			stableJson(edit[f]) !==
+				stableJson((current as Record<string, unknown>)[f]),
+	);
+}
+
 function sessionIsAdmin(ctx: {
 	session: { user: { role?: string | null; roles?: string[] | null } };
 }) {
@@ -717,6 +763,33 @@ export const transactionsRouter = router({
 				!updateData.caseNo?.trim() &&
 				draftNeedsCaseNumber(current.caseNo, draftPrefix);
 
+			// Admin changes the split on a Verified/Converted New Project case: update its payouts
+			// in place and recalculate the leadership bonus (Elson, 14 Dec 2026).
+			// Refused before saving if it would change commission already paid/released.
+			const mergedForPayouts = {
+				...current,
+				...processedUpdateData,
+			} as typeof transactions.$inferSelect;
+			// New Project only: Subsale/Rental payouts come from amounts locked at
+			// submission, not from the split, so they are not re-synced here.
+			const resyncPayouts =
+				sessionIsAdmin(ctx) &&
+				mergedForPayouts.marketType === "primary" &&
+				["verified", "converted"].includes(
+					String(normalizeTransactionStatus(mergedForPayouts.status)),
+				) &&
+				(editChangesPayoutSplit(current, processedUpdateData) ||
+					(await caseHasOnlyDeadPayouts(id)));
+			if (resyncPayouts) {
+				const preview = await planPayoutSyncForCaseEdit(mergedForPayouts);
+				if (preview && preview.blocked.length > 0) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message: payoutSyncBlockedMessage(preview),
+					});
+				}
+			}
+
 			try {
 				const runUpdate = (caseNo?: string) =>
 					db
@@ -727,6 +800,43 @@ export const transactionsRouter = router({
 				const [updatedTransaction] = assignCaseNo
 					? await withNextCaseNumber(draftPrefix, runUpdate)
 					: await runUpdate();
+
+				if (resyncPayouts && updatedTransaction) {
+					try {
+						const sync = await planPayoutSyncForCaseEdit(updatedTransaction);
+						if (sync) {
+							const r = await applyPayoutSyncForCaseEdit({
+								tx: updatedTransaction,
+								sync,
+								adminId: ctx.session.user.id,
+							});
+							if (r.updated + r.added + r.voided > 0) {
+								void writeRecordLog({
+									category: "transaction",
+									action: "payouts_recalculated",
+									summary: "Commission payouts recalculated after case edit",
+									actorId: ctx.session.user.id,
+									actorRole: actorRoleFromSession(ctx),
+									entityType: "transaction",
+									entityId: id,
+									caseNo: updatedTransaction.caseNo ?? null,
+									detail: `Updated ${r.updated}, added ${r.added}, voided ${r.voided} payout row(s); leadership bonus recalculated`,
+								});
+							}
+						}
+					} catch (syncError) {
+						console.warn(
+							"[update] payout recalculation failed:",
+							updatedTransaction.caseNo ?? id,
+							syncError instanceof Error ? syncError.message : syncError,
+						);
+						throw new TRPCError({
+							code: "INTERNAL_SERVER_ERROR",
+							message:
+								"The case was saved, but its commission payouts could not be recalculated. Please check the payouts for this case.",
+						});
+					}
+				}
 
 				const priorStatus = normalizeTransactionStatus(existing.status);
 				const isDraftSave = priorStatus === "draft";

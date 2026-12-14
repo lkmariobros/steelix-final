@@ -70,7 +70,7 @@ function segmentSql(segment?: FinanceMarketSegment) {
 	);
 }
 
-type ShareRow = {
+export type ShareRow = {
 	payeeAgentId: string | null;
 	sharePercent: number;
 	shareLabel: string;
@@ -248,20 +248,25 @@ export function primaryShareBeforeSst(opts: {
 	return round2(Math.max(0, before));
 }
 
-/**
- * Creates payout rows when a transaction is Verified or Converted.
- * Explodes co-agent + Devots company share rows. Idempotent per transaction.
- */
-export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
-	const status = String(tx.status ?? "").toLowerCase();
-	if (
-		status !== "approved" &&
-		status !== "verified" &&
-		status !== "converted"
-	) {
-		return [];
-	}
+/** Everything needed to write payout rows for a case (one row per share). */
+type PayoutPlan = {
+	shareRows: ShareRow[];
+	spa: number;
+	nett: number;
+	pctN: number;
+	isPrimary: boolean;
+	incSst: boolean;
+	sstPct: number;
+	schemeSnap: TxRow["commissionSchemeSnapshot"] | null;
+	claim: Awaited<ReturnType<typeof getClaimStageForProject>>;
+	blockLabel: string | null;
+};
 
+/**
+ * Works out the payout rows a case should have (shares, gross, SST, net).
+ * Used when payouts are first created, and again when an admin edits the case.
+ */
+async function buildPayoutPlan(tx: TxRow): Promise<PayoutPlan> {
 	const breakdown = tx.commissionBreakdown as {
 		marketType?: "primary" | "secondary";
 		spaPrice?: number;
@@ -360,6 +365,216 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 		pctN = tierPct;
 	}
 
+	const blockLabel =
+		schemeSnap?.blockListingTitle ?? prop?.listingTitle ?? null;
+
+	const shares = resolveCoAgentShares(tx);
+	const totalCommissionBase = isSecondary
+		? Number(tx.commissionAmount) || grossN || nett
+		: nett;
+	const dealRatePct = isSecondary ? pctN : pctN;
+
+	// Devots Approval row only when co-broke leftover % remains (resolveCoAgentShares).
+	// Do NOT inject from tier companyShare when Agent+Co-agent already sum to 100%
+	// (Lily: S001001 2-agent co-broke → 2 rows, not 3).
+
+	const shareRows: ShareRow[] = [];
+	for (const share of shares) {
+		const nettShare = round2(totalCommissionBase * (share.percent / 100));
+		let gross: number;
+		let commissionPercent = dealRatePct;
+
+		if (isPrimary) {
+			// Sample: nett share × scheme %
+			const calc = calculateSchemeCommission({
+				nettPrice: nettShare,
+				commissionPercent: dealRatePct || (schemeSnap?.commissionPercent ?? 0),
+				incSst,
+				sstPercent: sstPct,
+				sstBorneBy: sstBorne === "landlord" ? "client" : sstBorne,
+			});
+			gross = calc.grossCommission;
+			commissionPercent = dealRatePct || (schemeSnap?.commissionPercent ?? 0);
+			const sstPayBy =
+				sstBorne === "client" || share.isCompany ? "client" : sstBorne;
+			const { sst, net } = applySstToShare({
+				gross: share.isCompany ? nettShare * (commissionPercent / 100) : gross,
+				sstPercent: sstPct,
+				sstPayBy,
+				isCompanyShare: share.isCompany,
+				sstBearDeduction: 0,
+			});
+			// For primary company row use gross from % of nett share without agent SST rules
+			if (share.isCompany) {
+				const companyGross = round2(nettShare * (commissionPercent / 100));
+				shareRows.push({
+					payeeAgentId: null,
+					sharePercent: share.percent,
+					shareLabel: share.label,
+					isCompanyShare: true,
+					nettShare,
+					gross: companyGross,
+					sst: 0,
+					net: companyGross,
+					commissionPercent,
+				});
+			} else {
+				shareRows.push({
+					payeeAgentId: share.agentId,
+					sharePercent: share.percent,
+					shareLabel: share.label,
+					isCompanyShare: false,
+					nettShare,
+					gross,
+					sst,
+					net,
+					commissionPercent,
+				});
+			}
+		} else {
+			// Subsale/Rental: prefer locked breakdown pots (coBroker / agentNet / company).
+			const isCaseAgent =
+				share.agentId === tx.agentId || share.label === "Transaction agent";
+			const nonCompanyShares = shares.filter((s) => !s.isCompany);
+			const coAgentShares = nonCompanyShares.filter(
+				(s) =>
+					!(
+						s.agentId === tx.agentId || s.label === "Transaction agent"
+					),
+			);
+
+			if (share.isCompany) {
+				gross = round2(Number(breakdown?.companyShare ?? nettShare));
+			} else if (isCaseAgent && breakdown?.agentNetCommission != null) {
+				gross = round2(Number(breakdown.agentNetCommission));
+			} else if (
+				!isCaseAgent &&
+				breakdown?.coBrokerShare != null &&
+				coAgentShares.length === 1
+			) {
+				gross = round2(Number(breakdown.coBrokerShare));
+			} else if (
+				breakdown?.agentNetCommission != null &&
+				nonCompanyShares.length === 1
+			) {
+				gross = round2(Number(breakdown.agentNetCommission));
+			} else {
+				gross = round2(
+					(breakdown?.agentNetCommission != null
+						? Number(breakdown.agentNetCommission) +
+							Number(breakdown.companyShare ?? 0) +
+							Number(breakdown.coBrokerShare ?? 0)
+						: totalCommissionBase) *
+						(share.percent / 100),
+				);
+			}
+
+			// Rental/Subsale: when SST pay by Agent, keyed gross already deducts SST —
+			// Approval must not deduct again. Client/landlord: SST=0 on payout net.
+			const { sst, net } = applySstToShare({
+				gross,
+				sstPercent: sstPct,
+				sstPayBy: sstBorne,
+				isCompanyShare: share.isCompany,
+				sstBearDeduction: 0,
+				grossAlreadyNetOfSst: sstBorne === "agent",
+			});
+			shareRows.push({
+				payeeAgentId: share.agentId,
+				sharePercent: share.percent,
+				shareLabel: share.label,
+				isCompanyShare: share.isCompany,
+				nettShare: round2(totalCommissionBase * (share.percent / 100)),
+				gross,
+				sst,
+				net,
+				commissionPercent: dealRatePct,
+			});
+		}
+	}
+
+	// Fallback: if share resolution produced nothing usable, keep legacy single row
+	if (shareRows.length === 0) {
+		shareRows.push({
+			payeeAgentId: tx.agentId,
+			sharePercent: 100,
+			shareLabel: "Transaction agent",
+			isCompanyShare: false,
+			nettShare: nett,
+			gross: grossN,
+			sst: sstBorne === "client" || sstBorne === "landlord" ? 0 : sstN,
+			net:
+				sstBorne === "client" || sstBorne === "landlord"
+					? round2(grossN)
+					: netN,
+			commissionPercent: pctN,
+		});
+	}
+
+
+	return {
+		shareRows,
+		spa,
+		nett,
+		pctN,
+		isPrimary,
+		incSst,
+		sstPct,
+		schemeSnap: schemeSnap as PayoutPlan["schemeSnap"],
+		claim,
+		blockLabel,
+	};
+}
+
+/** Column values for a new payout row (pending approval). */
+function payoutRowValues(
+	tx: TxRow,
+	plan: PayoutPlan,
+	row: ShareRow,
+	audit: PayoutAuditEntry,
+): typeof commissionPayouts.$inferInsert {
+	return {
+		transactionId: tx.id,
+		payeeAgentId: row.isCompanyShare ? null : row.payeeAgentId,
+		payoutType: "negotiator",
+		status: "pending_approval",
+		caseNo: tx.caseNo ?? null,
+		projectName: tx.projectName ?? plan.schemeSnap?.projectName ?? null,
+		blockLabel: plan.blockLabel,
+		unitNo: tx.unitNo ?? null,
+		bookingDate: tx.bookingDate ?? tx.transactionDate,
+		spaPrice: dec(plan.spa),
+		nettPrice: dec(row.nettShare),
+		commissionPercent: dec(row.commissionPercent),
+		grossCommission: dec(row.gross),
+		sstAmount: dec(row.sst),
+		netCommission: dec(row.net),
+		sharePercent: dec(row.sharePercent),
+		shareLabel: row.shareLabel,
+		isCompanyShare: row.isCompanyShare,
+		paidAmount: "0",
+		commissionSchemeSnapshot: plan.schemeSnap,
+		claimStageLabel: plan.claim?.claimStage ?? null,
+		claimStagePercent: plan.claim ? dec(Number(plan.claim.percentPayable)) : null,
+		auditLog: [audit],
+	};
+}
+
+/**
+ * Creates payout rows when a transaction is Verified or Converted.
+ * Explodes co-agent + Devots company share rows. Idempotent per transaction.
+ */
+export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
+	const status = String(tx.status ?? "").toLowerCase();
+	if (
+		status !== "approved" &&
+		status !== "verified" &&
+		status !== "converted"
+	) {
+		return [];
+	}
+	const plan = await buildPayoutPlan(tx);
+
 	const existing = await db
 		.select({ id: commissionPayouts.id })
 		.from(commissionPayouts)
@@ -369,196 +584,25 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 	const created: (typeof commissionPayouts.$inferSelect)[] = [];
 
 	if (existing.length === 0) {
-		const nowIso = new Date().toISOString();
 		const baseAudit: PayoutAuditEntry = {
-			at: nowIso,
+			at: new Date().toISOString(),
 			byUserId: "system",
 			action: "created_from_transaction_approval",
 			notes: "Commission payout created when transaction was verified/converted",
 		};
 
-		const blockLabel =
-			schemeSnap?.blockListingTitle ?? prop?.listingTitle ?? null;
-
-		const shares = resolveCoAgentShares(tx);
-		const totalCommissionBase = isSecondary
-			? Number(tx.commissionAmount) || grossN || nett
-			: nett;
-		const dealRatePct = isSecondary ? pctN : pctN;
-
-		// Devots Approval row only when co-broke leftover % remains (resolveCoAgentShares).
-		// Do NOT inject from tier companyShare when Agent+Co-agent already sum to 100%
-		// (Lily: S001001 2-agent co-broke → 2 rows, not 3).
-
-		const shareRows: ShareRow[] = [];
-		for (const share of shares) {
-			const nettShare = round2(totalCommissionBase * (share.percent / 100));
-			let gross: number;
-			let commissionPercent = dealRatePct;
-
-			if (isPrimary) {
-				// Sample: nett share × scheme %
-				const calc = calculateSchemeCommission({
-					nettPrice: nettShare,
-					commissionPercent: dealRatePct || (schemeSnap?.commissionPercent ?? 0),
-					incSst,
-					sstPercent: sstPct,
-					sstBorneBy: sstBorne === "landlord" ? "client" : sstBorne,
-				});
-				gross = calc.grossCommission;
-				commissionPercent = dealRatePct || (schemeSnap?.commissionPercent ?? 0);
-				const sstPayBy =
-					sstBorne === "client" || share.isCompany ? "client" : sstBorne;
-				const { sst, net } = applySstToShare({
-					gross: share.isCompany ? nettShare * (commissionPercent / 100) : gross,
-					sstPercent: sstPct,
-					sstPayBy,
-					isCompanyShare: share.isCompany,
-					sstBearDeduction: 0,
-				});
-				// For primary company row use gross from % of nett share without agent SST rules
-				if (share.isCompany) {
-					const companyGross = round2(nettShare * (commissionPercent / 100));
-					shareRows.push({
-						payeeAgentId: null,
-						sharePercent: share.percent,
-						shareLabel: share.label,
-						isCompanyShare: true,
-						nettShare,
-						gross: companyGross,
-						sst: 0,
-						net: companyGross,
-						commissionPercent,
-					});
-				} else {
-					shareRows.push({
-						payeeAgentId: share.agentId,
-						sharePercent: share.percent,
-						shareLabel: share.label,
-						isCompanyShare: false,
-						nettShare,
-						gross,
-						sst,
-						net,
-						commissionPercent,
-					});
-				}
-			} else {
-				// Subsale/Rental: prefer locked breakdown pots (coBroker / agentNet / company).
-				const isCaseAgent =
-					share.agentId === tx.agentId || share.label === "Transaction agent";
-				const nonCompanyShares = shares.filter((s) => !s.isCompany);
-				const coAgentShares = nonCompanyShares.filter(
-					(s) =>
-						!(
-							s.agentId === tx.agentId || s.label === "Transaction agent"
-						),
-				);
-
-				if (share.isCompany) {
-					gross = round2(Number(breakdown?.companyShare ?? nettShare));
-				} else if (isCaseAgent && breakdown?.agentNetCommission != null) {
-					gross = round2(Number(breakdown.agentNetCommission));
-				} else if (
-					!isCaseAgent &&
-					breakdown?.coBrokerShare != null &&
-					coAgentShares.length === 1
-				) {
-					gross = round2(Number(breakdown.coBrokerShare));
-				} else if (
-					breakdown?.agentNetCommission != null &&
-					nonCompanyShares.length === 1
-				) {
-					gross = round2(Number(breakdown.agentNetCommission));
-				} else {
-					gross = round2(
-						(breakdown?.agentNetCommission != null
-							? Number(breakdown.agentNetCommission) +
-								Number(breakdown.companyShare ?? 0) +
-								Number(breakdown.coBrokerShare ?? 0)
-							: totalCommissionBase) *
-							(share.percent / 100),
-					);
-				}
-
-				// Rental/Subsale: when SST pay by Agent, keyed gross already deducts SST —
-				// Approval must not deduct again. Client/landlord: SST=0 on payout net.
-				const { sst, net } = applySstToShare({
-					gross,
-					sstPercent: sstPct,
-					sstPayBy: sstBorne,
-					isCompanyShare: share.isCompany,
-					sstBearDeduction: 0,
-					grossAlreadyNetOfSst: sstBorne === "agent",
-				});
-				shareRows.push({
-					payeeAgentId: share.agentId,
-					sharePercent: share.percent,
-					shareLabel: share.label,
-					isCompanyShare: share.isCompany,
-					nettShare: round2(totalCommissionBase * (share.percent / 100)),
-					gross,
-					sst,
-					net,
-					commissionPercent: dealRatePct,
-				});
-			}
-		}
-
-		// Fallback: if share resolution produced nothing usable, keep legacy single row
-		if (shareRows.length === 0) {
-			shareRows.push({
-				payeeAgentId: tx.agentId,
-				sharePercent: 100,
-				shareLabel: "Transaction agent",
-				isCompanyShare: false,
-				nettShare: nett,
-				gross: grossN,
-				sst: sstBorne === "client" || sstBorne === "landlord" ? 0 : sstN,
-				net:
-					sstBorne === "client" || sstBorne === "landlord"
-						? round2(grossN)
-						: netN,
-				commissionPercent: pctN,
-			});
-		}
-
-		for (const row of shareRows) {
+		for (const row of plan.shareRows) {
 			if (!row.isCompanyShare && !row.payeeAgentId) continue;
 			const [inserted] = await db
 				.insert(commissionPayouts)
-				.values({
-					transactionId: tx.id,
-					payeeAgentId: row.isCompanyShare ? null : row.payeeAgentId,
-					payoutType: "negotiator",
-					status: "pending_approval",
-					caseNo: tx.caseNo ?? null,
-					projectName: tx.projectName ?? schemeSnap?.projectName ?? null,
-					blockLabel,
-					unitNo: tx.unitNo ?? null,
-					bookingDate: tx.bookingDate ?? tx.transactionDate,
-					spaPrice: dec(spa),
-					nettPrice: dec(row.nettShare),
-					commissionPercent: dec(row.commissionPercent),
-					grossCommission: dec(row.gross),
-					sstAmount: dec(row.sst),
-					netCommission: dec(row.net),
-					sharePercent: dec(row.sharePercent),
-					shareLabel: row.shareLabel,
-					isCompanyShare: row.isCompanyShare,
-					paidAmount: "0",
-					commissionSchemeSnapshot: schemeSnap,
-					claimStageLabel: claim?.claimStage ?? null,
-					claimStagePercent: claim ? dec(Number(claim.percentPayable)) : null,
-					auditLog: [
-						{
-							...baseAudit,
-							notes: row.isCompanyShare
-								? `Devots company share (${row.sharePercent}%) — tracking only`
-								: `${row.shareLabel} share (${row.sharePercent}%)`,
-						},
-					],
-				})
+				.values(
+					payoutRowValues(tx, plan, row, {
+						...baseAudit,
+						notes: row.isCompanyShare
+							? `Devots company share (${row.sharePercent}%) — tracking only`
+							: `${row.shareLabel} share (${row.sharePercent}%)`,
+					}),
+				)
 				.returning();
 			created.push(inserted);
 		}
@@ -566,9 +610,20 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 		// Block-scheme override layers retired (3 Dec 2026): the leadership ladder is the only upline payout.
 	}
 
-	// Leadership Bonus: New Project only (never Subsale/Rental).
-	// Base = each agent's own share BEFORE SST (nett share × scheme %); the 8% SST
-	// deduction on the bonus itself is applied in the ladder (leadership-bonus.ts).
+	await recordPrimaryLeadershipBonus(tx, plan);
+
+	return created;
+}
+
+/**
+ * Leadership Bonus: New Project only (never Subsale/Rental).
+ * Base = each agent's own share BEFORE SST (nett share × scheme %); the 8% SST
+ * deduction on the bonus itself is applied in the ladder (leadership-bonus.ts).
+ * Records only once the case is Converted (see recordLeadershipBonusForTransaction).
+ */
+async function recordPrimaryLeadershipBonus(tx: TxRow, plan: PayoutPlan) {
+	const status = String(tx.status ?? "").toLowerCase();
+	const { isPrimary, incSst, sstPct, nett, pctN } = plan;
 	if (
 		(status === "verified" || status === "converted" || status === "approved") &&
 		isPrimary
@@ -642,7 +697,329 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 		}
 	}
 
-	return created;
+}
+
+
+/** A payout that has been released or (partly) paid can no longer be changed automatically. */
+function isPayoutLocked(
+	row: Pick<typeof commissionPayouts.$inferSelect, "status" | "paidAmount">,
+): boolean {
+	return (
+		row.status === "released" ||
+		row.status === "paid" ||
+		Number(row.paidAmount ?? 0) > 0.004
+	);
+}
+
+function moneyDiffers(stored: unknown, next: number): boolean {
+	return Math.abs((Number(stored) || 0) - next) >= 0.005;
+}
+
+function payoutRowDiffers(
+	row: Pick<
+		typeof commissionPayouts.$inferSelect,
+		| "nettPrice"
+		| "commissionPercent"
+		| "grossCommission"
+		| "sstAmount"
+		| "netCommission"
+		| "sharePercent"
+	>,
+	next: ShareRow,
+): boolean {
+	return (
+		moneyDiffers(row.nettPrice, next.nettShare) ||
+		moneyDiffers(row.commissionPercent, next.commissionPercent) ||
+		moneyDiffers(row.grossCommission, next.gross) ||
+		moneyDiffers(row.sstAmount, next.sst) ||
+		moneyDiffers(row.netCommission, next.net) ||
+		moneyDiffers(row.sharePercent, next.sharePercent)
+	);
+}
+
+function payoutLabel(row: { shareLabel?: string | null; isCompanyShare?: boolean }) {
+	if (row.isCompanyShare) return "Devots share";
+	return row.shareLabel?.trim() || "Agent";
+}
+
+export type PayoutSyncPlan = {
+	plan: PayoutPlan;
+	updates: Array<{
+		row: typeof commissionPayouts.$inferSelect;
+		next: ShareRow;
+		/** Approved but unpaid: goes back to pending approval (agreed default). */
+		backToPendingApproval: boolean;
+	}>;
+	inserts: ShareRow[];
+	voids: (typeof commissionPayouts.$inferSelect)[];
+	/** Reasons the change is refused (paid / released payout or paid bonus would change). */
+	blocked: string[];
+	/** Agents whose share changed, was added or removed: their bonus is recalculated. */
+	changedAgentIds: string[];
+	hasChanges: boolean;
+};
+
+type PayoutRowLike = Pick<
+	typeof commissionPayouts.$inferSelect,
+	| "id"
+	| "status"
+	| "payeeAgentId"
+	| "isCompanyShare"
+	| "shareLabel"
+	| "paidAmount"
+	| "nettPrice"
+	| "commissionPercent"
+	| "grossCommission"
+	| "sstAmount"
+	| "netCommission"
+	| "sharePercent"
+	| "auditLog"
+>;
+
+/**
+ * Pure: match existing payout rows to the rows the case should now have.
+ * Same agent → update in place; new agent → insert; agent gone → void.
+ * Paid/released rows that would change are reported in `blocked`.
+ * Voided/cancelled rows are ignored (treated as absent).
+ */
+export function diffPayoutRows<R extends PayoutRowLike>(
+	existing: R[],
+	shareRows: ShareRow[],
+): {
+	updates: Array<{ row: R; next: ShareRow; backToPendingApproval: boolean }>;
+	inserts: ShareRow[];
+	voids: R[];
+	blocked: string[];
+	changedAgentIds: string[];
+} {
+	const unmatched = existing.filter(
+		(r) => r.status !== "voided" && r.status !== "cancelled",
+	);
+	const take = (pred: (r: R) => boolean) => {
+		const i = unmatched.findIndex(pred);
+		return i >= 0 ? unmatched.splice(i, 1)[0] : undefined;
+	};
+	const updates: Array<{ row: R; next: ShareRow; backToPendingApproval: boolean }> = [];
+	const inserts: ShareRow[] = [];
+	const voids: R[] = [];
+	const blocked: string[] = [];
+	const changed = new Set<string>();
+	const lockedMsg = (r: R) =>
+		`${payoutLabel(r)}'s payout is already ${r.status === "paid" ? "paid" : "released"}`;
+
+	for (const next of shareRows) {
+		if (!next.isCompanyShare && !next.payeeAgentId) continue;
+		const match = next.isCompanyShare
+			? take((r) => r.isCompanyShare)
+			: take((r) => !r.isCompanyShare && r.payeeAgentId === next.payeeAgentId);
+		if (!match) {
+			inserts.push(next);
+			if (next.payeeAgentId) changed.add(next.payeeAgentId);
+			continue;
+		}
+		if (!payoutRowDiffers(match, next)) continue;
+		if (isPayoutLocked(match)) {
+			blocked.push(lockedMsg(match));
+			continue;
+		}
+		updates.push({
+			row: match,
+			next,
+			backToPendingApproval: match.status === "approved",
+		});
+		if (match.payeeAgentId) changed.add(match.payeeAgentId);
+	}
+
+	// Rows no longer in the split (agent removed, or Devots share gone).
+	for (const row of unmatched) {
+		if (isPayoutLocked(row)) {
+			blocked.push(lockedMsg(row));
+			continue;
+		}
+		voids.push(row);
+		if (row.payeeAgentId) changed.add(row.payeeAgentId);
+	}
+
+	return { updates, inserts, voids, blocked, changedAgentIds: [...changed] };
+}
+
+/**
+ * Case edited by admin after Verified/Converted (Elson, 14 Dec 2026): update the
+ * existing payout rows in place and recalculate the leadership bonus, instead of
+ * recreating them. Read-only: returns what would change, and what is blocked.
+ * Returns null when the case is not Verified/Converted or has no payout rows yet
+ * (those are created the normal way on verification).
+ * Voided/cancelled payout rows are treated as absent.
+ */
+export async function planPayoutSyncForCaseEdit(
+	tx: TxRow,
+): Promise<PayoutSyncPlan | null> {
+	const canonical = normalizeTransactionStatus(tx.status);
+	if (canonical !== "verified" && canonical !== "converted") return null;
+	// New Project only (Subsale/Rental payouts use amounts locked at submission).
+	if (tx.marketType !== "primary") return null;
+
+	const all = await db
+		.select()
+		.from(commissionPayouts)
+		.where(
+			and(
+				eq(commissionPayouts.transactionId, tx.id),
+				eq(commissionPayouts.payoutType, "negotiator"),
+			),
+		);
+	if (all.length === 0) return null;
+
+	const plan = await buildPayoutPlan(tx);
+	const diff = diffPayoutRows(all, plan.shareRows);
+	const result: PayoutSyncPlan = { plan, ...diff, hasChanges: false };
+	const changed = new Set<string>(diff.changedAgentIds);
+
+	// A bonus already paid on a changed share cannot be recalculated automatically.
+	if (changed.size > 0) {
+		const paidBonus = await db
+			.select({ id: leadershipBonusPayments.id })
+			.from(leadershipBonusPayments)
+			.where(
+				and(
+					eq(leadershipBonusPayments.transactionId, tx.id),
+					inArray(leadershipBonusPayments.downlineAgentId, [...changed]),
+					eq(leadershipBonusPayments.status, "paid"),
+				),
+			)
+			.limit(1);
+		if (paidBonus.length > 0) {
+			result.blocked.push("a leadership bonus on this case is already paid");
+		}
+	}
+
+	result.changedAgentIds = [...changed];
+	result.hasChanges =
+		result.updates.length + result.inserts.length + result.voids.length > 0;
+	return result;
+}
+
+/**
+ * True when the case has payout rows but every one is voided/cancelled
+ * (e.g. P001024 / P001026 waiting for corrected payouts). An admin save then
+ * rebuilds them from the current split; no live money row is touched.
+ */
+export async function caseHasOnlyDeadPayouts(
+	transactionId: string,
+): Promise<boolean> {
+	const rows = await db
+		.select({ status: commissionPayouts.status })
+		.from(commissionPayouts)
+		.where(
+			and(
+				eq(commissionPayouts.transactionId, transactionId),
+				eq(commissionPayouts.payoutType, "negotiator"),
+			),
+		);
+	return (
+		rows.length > 0 &&
+		rows.every((r) => r.status === "voided" || r.status === "cancelled")
+	);
+}
+
+/** Message shown to admin when a case edit would change paid money. */
+export function payoutSyncBlockedMessage(sync: PayoutSyncPlan): string {
+	return `This change affects commission that is already paid or released (${sync.blocked.join("; ")}). It was not saved. Please adjust the payouts manually first.`;
+}
+
+/**
+ * Apply a sync plan: update changed payout rows in place, add new co-agents,
+ * void removed ones, then recalculate the leadership bonus for changed shares.
+ * Throws (nothing written) if the plan is blocked.
+ */
+export async function applyPayoutSyncForCaseEdit(opts: {
+	tx: TxRow;
+	sync: PayoutSyncPlan;
+	adminId: string;
+}): Promise<{ updated: number; added: number; voided: number }> {
+	const { tx, sync, adminId } = opts;
+	if (sync.blocked.length > 0) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: payoutSyncBlockedMessage(sync),
+		});
+	}
+	if (!sync.hasChanges) return { updated: 0, added: 0, voided: 0 };
+
+	const now = new Date();
+	const at = now.toISOString();
+
+	for (const u of sync.updates) {
+		const { row, next } = u;
+		const notes = `Case edited: share ${Number(row.sharePercent ?? 0)}% → ${next.sharePercent}%, net RM ${Number(row.netCommission ?? 0).toFixed(2)} → RM ${next.net.toFixed(2)}${u.backToPendingApproval ? "; back to pending approval" : ""}`;
+		await db
+			.update(commissionPayouts)
+			.set({
+				spaPrice: dec(sync.plan.spa),
+				nettPrice: dec(next.nettShare),
+				commissionPercent: dec(next.commissionPercent),
+				grossCommission: dec(next.gross),
+				sstAmount: dec(next.sst),
+				netCommission: dec(next.net),
+				sharePercent: dec(next.sharePercent),
+				shareLabel: next.shareLabel,
+				...(u.backToPendingApproval
+					? { status: "pending_approval" as const }
+					: {}),
+				auditLog: appendAudit(row.auditLog, {
+					at,
+					byUserId: adminId,
+					action: "recalculated_after_case_edit",
+					notes,
+				}),
+				updatedAt: now,
+			})
+			.where(eq(commissionPayouts.id, row.id));
+	}
+
+	for (const next of sync.inserts) {
+		await db.insert(commissionPayouts).values(
+			payoutRowValues(tx, sync.plan, next, {
+				at,
+				byUserId: adminId,
+				action: "created_after_case_edit",
+				notes: next.isCompanyShare
+					? `Devots company share (${next.sharePercent}%) — added after case edit`
+					: `${next.shareLabel} share (${next.sharePercent}%) — added after case edit`,
+			}),
+		);
+	}
+
+	for (const row of sync.voids) {
+		await db
+			.update(commissionPayouts)
+			.set({
+				status: "voided",
+				auditLog: appendAudit(row.auditLog, {
+					at,
+					byUserId: adminId,
+					action: "voided_after_case_edit",
+					notes: `${payoutLabel(row)} no longer in the split after case edit`,
+				}),
+				updatedAt: now,
+			})
+			.where(eq(commissionPayouts.id, row.id));
+	}
+
+	// Leadership bonus: drop the unpaid bonus on every changed share, then
+	// record again from the updated payout rows (only if the case is Converted).
+	if (sync.plan.isPrimary) {
+		for (const agentId of sync.changedAgentIds) {
+			await cancelUnpaidLeadershipBonus(tx.id, agentId);
+		}
+		await recordPrimaryLeadershipBonus(tx, sync.plan);
+	}
+
+	return {
+		updated: sync.updates.length,
+		added: sync.inserts.length,
+		voided: sync.voids.length,
+	};
 }
 
 export type PayoutListFilters = {
