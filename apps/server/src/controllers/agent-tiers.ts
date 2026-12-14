@@ -18,6 +18,7 @@ import {
 	setAgentUpline,
 	validateTierRequirements,
 } from "../services/agent-tier";
+import { getLeadershipBonusSummaryRows } from "../services/leadership-bonus-summary";
 import {
 	approvePromotionProposal,
 	listPromotionProposals,
@@ -458,33 +459,45 @@ export const agentTiersRouter = router({
 		}),
 
 	// Get leadership bonus summary for current user (totals + how figure is calculated)
+	// Pending / Earned / Total (agreed with Elson, 14 Dec 2026):
+	// Earned = the downline agent's commission payout is approved (or released / paid).
+	// Pending = recorded but payout not approved yet, plus live estimates for
+	// Verified (not yet Converted) cases. Total = Pending + Earned.
 	getMyLeadershipBonusSummary: protectedProcedure.query(async ({ ctx }) => {
 		const [payments, downline, agentInfo, calculation] = await Promise.all([
-			getLeadershipBonusPayments(ctx.session.user.id),
+			getLeadershipBonusSummaryRows(ctx.session.user.id),
 			getDownlineAgents(ctx.session.user.id),
 			getAgentTierInfo(ctx.session.user.id),
 			getLeadershipBonusCalculationGuide(),
 		]);
 
-		const totalPending = payments
-			.filter((p) => p.status === "pending")
-			.reduce(
-				(sum, p) => sum + Number.parseFloat(p.leadershipBonusAmount || "0"),
-				0,
-			);
+		const money = (v: string | null | undefined) =>
+			Number.parseFloat(v || "0") || 0;
+		const round2 = (n: number) => Math.round(n * 100) / 100;
+		const fmt = (n: number) =>
+			n.toLocaleString("en-MY", {
+				minimumFractionDigits: 2,
+				maximumFractionDigits: 2,
+			});
+		const sumWhere = (pred: (p: (typeof payments)[number]) => boolean) =>
+			payments
+				.filter(pred)
+				.reduce((sum, p) => sum + money(p.leadershipBonusAmount), 0);
 
-		const totalPaid = payments
-			.filter((p) => p.status === "paid")
-			.reduce(
-				(sum, p) => sum + Number.parseFloat(p.leadershipBonusAmount || "0"),
-				0,
-			);
+		const totalEstimate = sumWhere((p) => p.stage === "estimate");
+		const totalPending = sumWhere(
+			(p) => p.stage === "pending" || p.stage === "estimate",
+		);
+		const totalEarned = sumWhere((p) => p.stage === "earned");
+		const totalPaid = sumWhere((p) => p.status === "paid");
 
-		const recentPayments = payments.slice(0, 10).map((p) => {
-			const base = Number.parseFloat(p.originalCommissionAmount || "0");
-			// DB column is integer (%), not a decimal string
+		const recentPayments = payments.slice(0, 20).map((p) => {
+			const base = money(p.originalCommissionAmount);
+			// DB column is decimal (%)
 			const rate = Number(p.leadershipBonusRate ?? 0);
-			const amount = Number.parseFloat(p.leadershipBonusAmount || "0");
+			const amount = money(p.leadershipBonusAmount);
+			const beforeSst = round2((base * rate) / 100);
+			const hasSst = beforeSst - amount > 0.01;
 			const downlineLabel =
 				p.downlineNickName ||
 				p.downlineName ||
@@ -500,20 +513,19 @@ export const agentTiersRouter = router({
 				downlineName: downlineLabel,
 				downlineAgentCode: p.downlineAgentCode,
 				uplineTier: p.uplineTier,
-				baseAmount: Math.round(base * 100) / 100,
-				effectiveRatePercent: Math.round(rate * 100) / 100,
-				bonusAmount: Math.round(amount * 100) / 100,
+				baseAmount: round2(base),
+				effectiveRatePercent: round2(rate),
+				bonusAmount: round2(amount),
 				status: p.status,
+				/** estimate | pending | earned */
+				stage: p.stage,
+				isEstimate: p.isEstimate,
 				paidAt: p.paidAt,
 				createdAt: p.createdAt,
-				/** e.g. "2,599.26 × 26% = 675.81" */
-				calculationLine: `${base.toLocaleString("en-MY", {
-					minimumFractionDigits: 2,
-					maximumFractionDigits: 2,
-				})} × ${rate}% = ${amount.toLocaleString("en-MY", {
-					minimumFractionDigits: 2,
-					maximumFractionDigits: 2,
-				})}`,
+				/** e.g. "10,000.00 × 5% = 500.00 − 8% SST = 460.00" */
+				calculationLine: hasSst
+					? `${fmt(base)} × ${round2(rate)}% = ${fmt(beforeSst)} − 8% SST = ${fmt(amount)}`
+					: `${fmt(base)} × ${round2(rate)}% = ${fmt(amount)}`,
 			};
 		});
 
@@ -521,9 +533,13 @@ export const agentTiersRouter = router({
 			currentTier: agentInfo.agentTier,
 			leadershipBonusRate: agentInfo.leadershipBonusRate,
 			downlineCount: downline.length,
-			totalPendingBonus: Math.round(totalPending * 100) / 100,
-			totalPaidBonus: Math.round(totalPaid * 100) / 100,
-			totalEarnings: Math.round((totalPending + totalPaid) * 100) / 100,
+			totalPendingBonus: round2(totalPending),
+			/** Part of Pending that is a live estimate (case not converted yet). */
+			totalEstimateBonus: round2(totalEstimate),
+			totalEarnedBonus: round2(totalEarned),
+			totalPaidBonus: round2(totalPaid),
+			/** Total = Pending + Earned. */
+			totalEarnings: round2(totalPending + totalEarned),
 			calculation,
 			recentPayments,
 		};

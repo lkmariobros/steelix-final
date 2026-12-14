@@ -176,7 +176,8 @@ export default function TransactionsPage() {
 		}
 		return sum + myCommissionOf(t);
 	}, 0);
-	const leaderBonus = leadershipBonusSummary?.totalEarnings ?? 0;
+	// Earned = downline agent's payout approved (agreed with Elson, 14 Dec 2026).
+	const leaderBonus = leadershipBonusSummary?.totalEarnedBonus ?? 0;
 
 	// Authentication check
 	if (isPending) {

@@ -132,6 +132,9 @@ export interface LeadershipBonusPaymentBreakdown {
 	effectiveRatePercent: number;
 	bonusAmount: number;
 	status: string | null;
+	/** estimate = case not converted yet; pending = payout not approved; earned = payout approved */
+	stage?: "estimate" | "pending" | "earned";
+	isEstimate?: boolean;
 	paidAt: Date | string | null;
 	createdAt: Date | string | null;
 	calculationLine: string;
@@ -160,7 +163,11 @@ export interface BonusSummaryData {
 	leadershipBonusRate: number;
 	downlineCount: number;
 	totalPendingBonus: number;
+	/** Part of Pending that is a live estimate (case not converted yet). */
+	totalEstimateBonus?: number;
+	totalEarnedBonus?: number;
 	totalPaidBonus: number;
+	/** Pending + Earned */
 	totalEarnings: number;
 	calculation?: LeadershipBonusCalculationGuide;
 	recentPayments: LeadershipBonusPaymentBreakdown[];

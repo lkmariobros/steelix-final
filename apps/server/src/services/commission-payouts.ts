@@ -12,6 +12,7 @@ import {
 	sql,
 	sum,
 } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 import type { PayoutAuditEntry } from "../models/commission-payouts";
 import {
 	commissionPayoutPayments,
@@ -1262,9 +1263,10 @@ export async function approveLeadershipBonusAdmin(paymentId: string) {
 		!row.convertedAt
 	) {
 		const label = row.caseNo ? `Case ${row.caseNo}` : "This case";
-		throw new Error(
-			`${label} is not converted yet. Leadership bonus can only be approved after conversion.`,
-		);
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: `${label} is not converted yet. Leadership bonus can only be approved after conversion.`,
+		});
 	}
 
 	const [updated] = await db

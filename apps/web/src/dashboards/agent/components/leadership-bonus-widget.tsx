@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import {
 	RiArrowUpLine,
 	RiCalculatorLine,
+	RiCheckboxCircleLine,
 	RiMoneyDollarCircleLine,
 	RiTeamLine,
 	RiTimeLine,
@@ -33,11 +34,28 @@ interface LeadershipBonusWidgetProps {
 	className?: string;
 }
 
-function statusLabel(status: string | null | undefined) {
-	if (status === "paid") return "Paid";
-	if (status === "pending") return "Pending";
-	if (status === "cancelled") return "Cancelled";
-	return status || "—";
+/** Earned = agent payout approved; Pending = not yet; Estimate = case not converted yet. */
+function stageLabel(payment: LeadershipBonusPaymentBreakdown) {
+	if (payment.stage === "estimate") return "Estimate";
+	if (payment.stage === "earned") {
+		return payment.status === "paid" ? "Earned · Paid" : "Earned";
+	}
+	if (payment.stage === "pending") return "Pending";
+	if (payment.status === "paid") return "Paid";
+	if (payment.status === "approved") return "Approved";
+	if (payment.status === "pending") return "Pending";
+	if (payment.status === "cancelled") return "Cancelled";
+	return payment.status || "—";
+}
+
+function stageTone(payment: LeadershipBonusPaymentBreakdown) {
+	if (payment.stage === "earned") {
+		return "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400";
+	}
+	if (payment.stage === "estimate") {
+		return "bg-muted text-muted-foreground";
+	}
+	return "bg-amber-500/12 text-amber-700 dark:text-amber-400";
 }
 
 function PaymentRow({ payment }: { payment: LeadershipBonusPaymentBreakdown }) {
@@ -73,12 +91,25 @@ function PaymentRow({ payment }: { payment: LeadershipBonusPaymentBreakdown }) {
 					</p>
 				</div>
 				<div className="text-right">
-					<p className="font-semibold text-sm tabular-nums text-emerald-700 dark:text-emerald-400">
+					<p
+						className={cn(
+							"font-semibold text-sm tabular-nums",
+							payment.stage === "estimate"
+								? "text-muted-foreground"
+								: "text-emerald-700 dark:text-emerald-400",
+						)}
+					>
+						{payment.stage === "estimate" ? "≈ " : null}
 						{formatCurrency(payment.bonusAmount)}
 					</p>
-					<p className="text-[11px] text-muted-foreground">
-						{statusLabel(payment.status)}
-					</p>
+					<span
+						className={cn(
+							"mt-0.5 inline-flex rounded-full px-2 py-0.5 font-medium text-[10px]",
+							stageTone(payment),
+						)}
+					>
+						{stageLabel(payment)}
+					</span>
 				</div>
 			</div>
 			<p className="mt-2 rounded-lg bg-muted/50 px-2.5 py-1.5 font-mono text-[11px] text-foreground/85 tabular-nums">
@@ -94,6 +125,16 @@ function PaymentRow({ payment }: { payment: LeadershipBonusPaymentBreakdown }) {
 				Agent receivable (before SST) × your effective rate on this case
 				{hasSst ? ", less 8% SST" : ""}
 			</p>
+			{payment.stage === "estimate" ? (
+				<p className="mt-1 text-[10px] text-muted-foreground">
+					Estimate only: the case is not converted yet. The final bonus is
+					recorded when the case is converted.
+				</p>
+			) : payment.stage === "pending" ? (
+				<p className="mt-1 text-[10px] text-muted-foreground">
+					Becomes Earned once the agent&apos;s commission payout is approved.
+				</p>
+			) : null}
 		</div>
 	);
 }
@@ -115,8 +156,8 @@ export function LeadershipBonusWidget({
 					<Skeleton className="h-5 w-48" />
 				</CardHeader>
 				<CardContent className="p-5">
-					<div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-						{["lb1", "lb2", "lb3", "lb4"].map((id) => (
+					<div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+						{["lb1", "lb2", "lb3", "lb4", "lb5"].map((id) => (
 							<div
 								key={id}
 								className="space-y-3 rounded-2xl border border-border/50 p-4"
@@ -138,6 +179,8 @@ export function LeadershipBonusWidget({
 	const hasBonus =
 		bonusSummary.leadershipBonusRate > 0 || hasLeadershipBonus(currentTier);
 	const calculation = bonusSummary.calculation;
+	const earned = bonusSummary.totalEarnedBonus ?? 0;
+	const estimate = bonusSummary.totalEstimateBonus ?? 0;
 	const recentPayments = Array.isArray(bonusSummary.recentPayments)
 		? bonusSummary.recentPayments
 		: [];
@@ -176,16 +219,22 @@ export function LeadershipBonusWidget({
 				</div>
 			</CardHeader>
 			<CardContent className="space-y-5 p-5">
-				<div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+				<div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
 					<InsightMetricCard
-						label="Total Earned"
+						label="Total"
 						value={formatCurrency(bonusSummary.totalEarnings)}
 						icon={<RiMoneyDollarCircleLine className="size-5" />}
-						iconTone="success"
-						changeLabel={
-							bonusSummary.totalEarnings > 0 ? "Lifetime" : "No earnings yet"
-						}
+						iconTone="primary"
+						changeLabel="Pending + Earned"
 						trend={bonusSummary.totalEarnings > 0 ? "up" : "neutral"}
+					/>
+					<InsightMetricCard
+						label="Earned"
+						value={formatCurrency(earned)}
+						icon={<RiCheckboxCircleLine className="size-5" />}
+						iconTone="success"
+						changeLabel={earned > 0 ? "Agent payout approved" : "No earnings yet"}
+						trend={earned > 0 ? "up" : "neutral"}
 					/>
 					<InsightMetricCard
 						label="Pending"
@@ -193,7 +242,11 @@ export function LeadershipBonusWidget({
 						icon={<RiTimeLine className="size-5" />}
 						iconTone="warning"
 						changeLabel={
-							bonusSummary.totalPendingBonus > 0 ? "Awaiting" : "Clear"
+							estimate > 0
+								? `Incl. ${formatCurrency(estimate)} estimate`
+								: bonusSummary.totalPendingBonus > 0
+									? "Awaiting approval"
+									: "Clear"
 						}
 						trend="neutral"
 					/>
