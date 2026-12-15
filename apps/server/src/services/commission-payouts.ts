@@ -397,13 +397,22 @@ async function buildPayoutPlan(tx: TxRow): Promise<PayoutPlan> {
 			commissionPercent = dealRatePct || (schemeSnap?.commissionPercent ?? 0);
 			const sstPayBy =
 				sstBorne === "client" || share.isCompany ? "client" : sstBorne;
-			const { sst, net } = applySstToShare({
+			const applied = applySstToShare({
 				gross: share.isCompany ? nettShare * (commissionPercent / 100) : gross,
 				sstPercent: sstPct,
 				sstPayBy,
 				isCompanyShare: share.isCompany,
 				sstBearDeduction: 0,
 			});
+			// Client pays SST: gross includes the 8% SST, but that SST is not the
+			// agent's money — the agent is paid the commission before SST
+			// (P001006, 15 Dec 2026: agents were paid nett × rate + 8%).
+			const clientPaysSst =
+				!share.isCompany && !incSst && sstBorne !== "agent";
+			const sst = clientPaysSst ? round2(calc.sstAmount) : applied.sst;
+			const net = clientPaysSst
+				? round2(calc.agentNetCommission)
+				: applied.net;
 			// For primary company row use gross from % of nett share without agent SST rules
 			if (share.isCompany) {
 				const companyGross = round2(nettShare * (commissionPercent / 100));
