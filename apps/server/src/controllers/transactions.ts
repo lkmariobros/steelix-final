@@ -19,7 +19,10 @@ import {
 	calculateEnhancedCommission,
 	logCommissionAudit,
 } from "../services/agent-tier";
-import { lockCommissionOnSubmit } from "../services/commission-calculation";
+import {
+	lockCommissionOnSubmit,
+	recalcPrimaryCommissionAfterPriceEdit,
+} from "../services/commission-calculation";
 import {
 	applyPayoutSyncForCaseEdit,
 	caseHasOnlyDeadPayouts,
@@ -763,9 +766,20 @@ export const transactionsRouter = router({
 				!updateData.caseNo?.trim() &&
 				draftNeedsCaseNumber(current.caseNo, draftPrefix);
 
-			// Admin changes the split on a Verified/Converted New Project case: update its payouts
-			// in place and recalculate the leadership bonus (Elson, 14 Dec 2026).
-			// Refused before saving if it would change commission already paid/released.
+			// New Project price changed after the commission was locked: recalculate
+			// the commission from the new nett price (Lily, P001007, 15 Dec 2026).
+			const pricePatch = await recalcPrimaryCommissionAfterPriceEdit({
+				...current,
+				...processedUpdateData,
+			} as typeof transactions.$inferSelect);
+			const nettPriceChanged =
+				pricePatch != null && "commissionAmount" in pricePatch;
+			if (pricePatch) Object.assign(processedUpdateData, pricePatch);
+
+			// Admin changes the split or the price on a Verified/Converted New Project case:
+			// update its payouts in place and recalculate the leadership bonus
+			// (Elson, 14 Dec 2026). Refused before saving if it would change commission
+			// already paid/released.
 			const mergedForPayouts = {
 				...current,
 				...processedUpdateData,
@@ -778,7 +792,8 @@ export const transactionsRouter = router({
 				["verified", "converted"].includes(
 					String(normalizeTransactionStatus(mergedForPayouts.status)),
 				) &&
-				(editChangesPayoutSplit(current, processedUpdateData) ||
+				(nettPriceChanged ||
+					editChangesPayoutSplit(current, processedUpdateData) ||
 					(await caseHasOnlyDeadPayouts(id)));
 			if (resyncPayouts) {
 				const preview = await planPayoutSyncForCaseEdit(mergedForPayouts);
@@ -836,6 +851,22 @@ export const transactionsRouter = router({
 								"The case was saved, but its commission payouts could not be recalculated. Please check the payouts for this case.",
 						});
 					}
+				}
+
+				if (nettPriceChanged && updatedTransaction) {
+					const before = Number(current.commissionAmount ?? 0);
+					const after = Number(updatedTransaction.commissionAmount ?? 0);
+					void writeRecordLog({
+						category: "transaction",
+						action: "commission_recalculated",
+						summary: "Commission recalculated after nett price change",
+						actorId: ctx.session.user.id,
+						actorRole: actorRoleFromSession(ctx),
+						entityType: "transaction",
+						entityId: id,
+						caseNo: updatedTransaction.caseNo ?? null,
+						detail: `Total commission RM ${before.toFixed(2)} → RM ${after.toFixed(2)}`,
+					});
 				}
 
 				const priorStatus = normalizeTransactionStatus(existing.status);

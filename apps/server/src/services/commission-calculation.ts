@@ -168,15 +168,10 @@ export async function buildPrimaryCommissionPatch(
 	if (!resolved) return {};
 
 	const { scheme, tier } = resolved;
-	const nettPrice =
-		typeof property.nettPrice === "number"
-			? Number(property.nettPrice)
-			: Math.max(
-					0,
-					Number(property.price) - Number(property.rebateAmount ?? 0),
-				);
-	const breakdown = calculateSchemeCommission({
+	const nettPrice = primaryNettPrice(property);
+	const fields = await primaryCommissionFields(tx, {
 		nettPrice,
+		spaPrice: primarySpaPrice(tx, nettPrice),
 		commissionPercent: tier.commissionPercent,
 		incSst: scheme.incSst,
 		sstPercent: scheme.sstPercent,
@@ -185,16 +180,85 @@ export async function buildPrimaryCommissionPatch(
 
 	// Block-scheme override layers retired (3 Dec 2026). The leadership ladder is the
 	// only upline payout. Snapshot keeps the override fields at 0 for older readers.
-	const rates = {
-		overridePercent: 0,
-		immediateUplineOverridePercent: 0,
-		teamManagerOverridePercent: 0,
-		groupManagerOverridePercent: 0,
-		directorOverridePercent: 0,
+	return {
+		commissionType: "percentage" as const,
+		commissionValue: fields.commissionValue,
+		commissionAmount: fields.commissionAmount,
+		commissionSchemeSnapshot: {
+			schemeId: scheme.id,
+			schemeName: scheme.schemeName,
+			shortform: scheme.shortform,
+			projectName: scheme.projectName,
+			blockListingId: scheme.blockListingId,
+			blockListingTitle: scheme.blockListingTitle,
+			tierId: tier.id,
+			tierName: tier.tierName,
+			commissionPercent: tier.commissionPercent,
+			overridePercent: 0,
+			immediateUplineOverridePercent: 0,
+			teamManagerOverridePercent: 0,
+			groupManagerOverridePercent: 0,
+			directorOverridePercent: 0,
+			overrideLayers: [] as PrimaryOverrideLayerSnapshot[],
+			incSst: scheme.incSst,
+			sstPercent: scheme.sstPercent,
+			sstBorneBy: scheme.sstBorneBy,
+			lockedAt: new Date().toISOString(),
+		},
+		commissionBreakdown: fields.commissionBreakdown,
 	};
-	const overrideLayers: PrimaryOverrideLayerSnapshot[] = [];
-	const overrideGrossCommission = 0;
-	const overrideNetCommission = 0;
+}
+
+type PrimaryPriceSource =
+	| {
+			price?: number;
+			spaPrice?: number;
+			nettPrice?: number;
+			rebateAmount?: number;
+	  }
+	| null
+	| undefined;
+
+/** Nett price used for New Project commission: Nett price, else SPA − rebate. */
+function primaryNettPrice(property: PrimaryPriceSource): number {
+	if (typeof property?.nettPrice === "number") return Number(property.nettPrice);
+	return Math.max(
+		0,
+		Number(property?.price ?? 0) - Number(property?.rebateAmount ?? 0),
+	);
+}
+
+/** SPA price shown on the case (falls back to nett when no SPA was keyed). */
+function primarySpaPrice(tx: TxRow, nettPrice: number): number {
+	const property = tx.propertyData as PrimaryPriceSource;
+	const spa = Number(property?.spaPrice ?? property?.price);
+	return Number.isFinite(spa) && spa > 0 ? spa : nettPrice;
+}
+
+/**
+ * New Project commission amount + breakdown for one case, from its nett price
+ * and the scheme rate/SST settings. Used when the case is first submitted and
+ * again when its price is changed later.
+ */
+async function primaryCommissionFields(
+	tx: TxRow,
+	opts: {
+		nettPrice: number;
+		spaPrice: number;
+		commissionPercent: number;
+		incSst: boolean;
+		sstPercent: number;
+		sstBorneBy: "client" | "agent";
+	},
+) {
+	const { nettPrice } = opts;
+	const breakdown = calculateSchemeCommission({
+		nettPrice,
+		commissionPercent: opts.commissionPercent,
+		incSst: opts.incSst,
+		sstPercent: opts.sstPercent,
+		sstBorneBy: opts.sstBorneBy,
+	});
 
 	// Leadership Bonus preview (estimate; real rows are written at conversion):
 	// one chain per agent share, base = that share BEFORE SST, 8% SST off each bonus.
@@ -208,9 +272,9 @@ export async function buildPrimaryCommissionPatch(
 		const base = primaryShareBeforeSst({
 			// Same rounding as the payout row's nett share.
 			nettShare: Math.round(nettPrice * (share.percent / 100) * 100) / 100,
-			commissionPercent: tier.commissionPercent,
-			incSst: scheme.incSst,
-			sstPercent: scheme.sstPercent,
+			commissionPercent: opts.commissionPercent,
+			incSst: opts.incSst,
+			sstPercent: opts.sstPercent,
 		});
 		if (base <= 0) continue;
 		lbParts.push({
@@ -221,52 +285,79 @@ export async function buildPrimaryCommissionPatch(
 	const leadershipBonus = toLeadershipBreakdownSnapshot(lbParts);
 
 	return {
-		commissionType: "percentage" as const,
-		commissionValue: tier.commissionPercent.toFixed(2),
+		commissionValue: opts.commissionPercent.toFixed(2),
 		commissionAmount: breakdown.grossCommission.toFixed(2),
-		commissionSchemeSnapshot: {
-			schemeId: scheme.id,
-			schemeName: scheme.schemeName,
-			shortform: scheme.shortform,
-			projectName: scheme.projectName,
-			blockListingId: scheme.blockListingId,
-			blockListingTitle: scheme.blockListingTitle,
-			tierId: tier.id,
-			tierName: tier.tierName,
-			commissionPercent: tier.commissionPercent,
-			overridePercent: rates.overridePercent,
-			immediateUplineOverridePercent: rates.immediateUplineOverridePercent,
-			teamManagerOverridePercent: rates.teamManagerOverridePercent,
-			groupManagerOverridePercent: rates.groupManagerOverridePercent,
-			directorOverridePercent: rates.directorOverridePercent,
-			overrideLayers,
-			incSst: scheme.incSst,
-			sstPercent: scheme.sstPercent,
-			sstBorneBy: scheme.sstBorneBy,
-			lockedAt: new Date().toISOString(),
-		},
 		commissionBreakdown: {
 			marketType: "primary" as const,
-			spaPrice: nettPrice,
+			spaPrice: opts.spaPrice,
 			nettPrice,
-			commissionRatePercent: tier.commissionPercent,
+			commissionRatePercent: opts.commissionPercent,
 			baseCommission: breakdown.baseCommission,
 			grossCommission: breakdown.grossCommission,
-			sstPercent: scheme.sstPercent,
+			sstPercent: opts.sstPercent,
 			sstAmount: breakdown.sstAmount,
 			agentNetCommission: breakdown.agentNetCommission,
 			agentSharePercent: 100,
-			overridePercent: rates.overridePercent,
-			overrideGrossCommission,
-			overrideNetCommission,
-			overrideLayers,
-			...(leadershipBonus.recipients.length > 0
-				? { leadershipBonus }
-				: {}),
+			overridePercent: 0,
+			overrideGrossCommission: 0,
+			overrideNetCommission: 0,
+			overrideLayers: [] as PrimaryOverrideLayerSnapshot[],
+			...(leadershipBonus.recipients.length > 0 ? { leadershipBonus } : {}),
 		},
 	};
 }
 
+/**
+ * New Project case whose price was changed after its commission was locked
+ * (Lily, P001007, 15 Dec 2026): recalculate the commission from the new nett
+ * price, keeping the rate and SST settings locked on the case. Returns the
+ * fields to save, or null when nothing changes. Only a nett change recalculates.
+ */
+export async function recalcPrimaryCommissionAfterPriceEdit(
+	merged: TxRow,
+): Promise<Record<string, unknown> | null> {
+	if (merged.marketType !== "primary") return null;
+	const snap = merged.commissionSchemeSnapshot as {
+		commissionPercent?: number;
+		incSst?: boolean;
+		sstPercent?: number;
+		sstBorneBy?: "client" | "agent";
+	} | null;
+	if (!snap || typeof snap.commissionPercent !== "number") return null;
+
+	const nettPrice = primaryNettPrice(merged.propertyData as PrimaryPriceSource);
+	if (!(nettPrice > 0)) return null;
+	const spaPrice = primarySpaPrice(merged, nettPrice);
+
+	const bd = merged.commissionBreakdown as {
+		nettPrice?: number;
+		spaPrice?: number;
+	} | null;
+	const same = (a: unknown, b: number) =>
+		typeof a === "number" && Math.abs(a - b) < 0.005;
+	if (bd && same(bd.nettPrice, nettPrice)) {
+		// Nett unchanged: commission stays as saved; only correct the SPA shown.
+		if (same(bd.spaPrice, spaPrice)) return null;
+		return { commissionBreakdown: { ...bd, spaPrice } };
+	}
+
+	const fields = await primaryCommissionFields(merged, {
+		nettPrice,
+		spaPrice,
+		commissionPercent: snap.commissionPercent,
+		incSst: snap.incSst ?? false,
+		sstPercent: Number(snap.sstPercent ?? 0) || 0,
+		sstBorneBy: snap.sstBorneBy ?? "agent",
+	});
+	return {
+		commissionValue: fields.commissionValue,
+		commissionAmount: fields.commissionAmount,
+		commissionBreakdown: {
+			...((merged.commissionBreakdown as Record<string, unknown> | null) ?? {}),
+			...fields.commissionBreakdown,
+		},
+	};
+}
 
 /**
  * Secondary market: lock agent tier split (70/80/85/90%) + leadership bonus preview.

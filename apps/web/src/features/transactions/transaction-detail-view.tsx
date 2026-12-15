@@ -27,13 +27,6 @@ import {
 	getStatusBadgeClass,
 } from "./transaction-detail-utils";
 
-function formatRmPlain(amount: number): string {
-	return new Intl.NumberFormat("en-MY", {
-		minimumFractionDigits: 2,
-		maximumFractionDigits: 2,
-	}).format(amount);
-}
-
 type Party = {
 	name?: string;
 	icNo?: string;
@@ -287,15 +280,9 @@ export function TransactionDetailView({
 			: totalCommission > 0
 				? totalCommission
 				: undefined;
+	// Figure only (Lily, 15 Dec 2026) — no "total-sst=net" working shown.
 	const netCommissionDisplay =
-		!isSecondary &&
-		sstAmount != null &&
-		totalCommission > 0 &&
-		netCommission != null
-			? `${formatRmPlain(totalCommission)}-${formatRmPlain(sstAmount)}=${formatRmPlain(netCommission)}`
-			: netCommission != null
-				? formatRm(netCommission)
-				: undefined;
+		netCommission != null ? formatRm(netCommission) : undefined;
 
 	function coAgentDisplayLabel(a: {
 		agentName?: string;
@@ -826,42 +813,6 @@ export function TransactionDetailView({
 						/>
 					) : null}
 				</div>
-				{bd && Object.keys(bd).length > 0 ? (
-					<div className="mt-3 rounded-lg border bg-muted/20 p-4">
-						<p className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-							Breakdown snapshot
-						</p>
-						<div className="grid gap-3 sm:grid-cols-2">
-							{typeof bd.spaPrice === "number" ? (
-								<DetailRow label="SPA" value={formatRm(bd.spaPrice)} />
-							) : null}
-							{typeof bd.nettPrice === "number" ? (
-								<DetailRow label="Nett" value={formatRm(bd.nettPrice)} />
-							) : null}
-							{typeof bd.commissionRatePercent === "number" ? (
-								<DetailRow
-									label="Rate"
-									value={`${bd.commissionRatePercent}%`}
-								/>
-							) : null}
-							{typeof bd.grossCommission === "number" ? (
-								<DetailRow
-									label="Gross"
-									value={formatRm(bd.grossCommission)}
-								/>
-							) : null}
-							{typeof bd.sstAmount === "number" ? (
-								<DetailRow label="SST" value={formatRm(bd.sstAmount)} />
-							) : null}
-							{typeof bd.agentNetCommission === "number" ? (
-								<DetailRow
-									label="Net to agent"
-									value={formatRm(bd.agentNetCommission)}
-								/>
-							) : null}
-						</div>
-					</div>
-				) : null}
 			</Section>
 
 			<Separator />

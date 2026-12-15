@@ -12,6 +12,7 @@ export type RecordLogAction =
 	| "leadership_ladder_rates_update"
 	| "leadership_bonus_skipped"
 	| "payouts_recalculated"
+	| "commission_recalculated"
 	| "create"
 	| "save_draft"
 	| "update"
