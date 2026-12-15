@@ -349,13 +349,18 @@ export async function recalcPrimaryCommissionAfterPriceEdit(
 		sstPercent: Number(snap.sstPercent ?? 0) || 0,
 		sstBorneBy: snap.sstBorneBy ?? "agent",
 	});
+	const commissionBreakdown: Record<string, unknown> = {
+		...((merged.commissionBreakdown as Record<string, unknown> | null) ?? {}),
+		...fields.commissionBreakdown,
+	};
+	// Drop an old bonus estimate when the new price gives no bonus recipients.
+	if (!("leadershipBonus" in fields.commissionBreakdown)) {
+		delete commissionBreakdown.leadershipBonus;
+	}
 	return {
 		commissionValue: fields.commissionValue,
 		commissionAmount: fields.commissionAmount,
-		commissionBreakdown: {
-			...((merged.commissionBreakdown as Record<string, unknown> | null) ?? {}),
-			...fields.commissionBreakdown,
-		},
+		commissionBreakdown,
 	};
 }
 
