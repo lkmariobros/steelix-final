@@ -38,3 +38,9 @@ Thumbs.db
 # Docs for the project
 /docs
 .tmp
+# Env files hold secrets: never commit them (examples stay tracked)
+.env
+.env.*
+!.env.example
+# Public build URLs only (no secrets), read by the Vercel build
+!apps/web/.env.production
