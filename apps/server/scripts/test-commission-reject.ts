@@ -117,6 +117,15 @@ check(
 	})?.includes("released or paid") === true,
 );
 
+// Payment records saved but paidAmount still 0 (two-step save failed half way)
+check(
+	"Payment record exists, paidAmount 0, super admin: refused",
+	reason({ paymentRecords: 1, isSuperAdmin: true })?.includes(
+		"released or paid",
+	) === true,
+);
+check("No payment records: can reject", reason({ paymentRecords: 0 }) === null);
+
 // Leadership bonus
 const lb = (status: string, paidAmount = "0"): Bonus => ({ status, paidAmount });
 check("Bonus pending: can reject", reason({ bonus: [lb("pending")] }) === null);

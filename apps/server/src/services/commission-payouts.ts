@@ -33,7 +33,10 @@ import {
 } from "./leadership-bonus";
 import { writeRecordLog } from "./record-log";
 import { addTransactionMessage } from "./transaction-messages";
-import { normalizeTransactionStatus } from "../utils/transaction-status";
+import {
+	dbStatusesForCanonicalFilter,
+	normalizeTransactionStatus,
+} from "../utils/transaction-status";
 import { db } from "../utils/db";
 
 type TxRow = typeof transactions.$inferSelect;
@@ -1570,6 +1573,8 @@ export function rejectCaseBlockReason(input: {
 		Pick<typeof commissionPayouts.$inferSelect, "status" | "paidAmount">
 	>;
 	bonus: Array<{ status: string | null; paidAmount: string | null }>;
+	/** Payment records saved against the case's payout or bonus rows. */
+	paymentRecords?: number;
 	isSuperAdmin: boolean;
 }): string | null {
 	const { label, payouts, isSuperAdmin } = input;
@@ -1582,7 +1587,7 @@ export function rejectCaseBlockReason(input: {
 	if (input.status !== "converted" && payouts.length === 0) {
 		return `${label} has no commission in Commission Approval.`;
 	}
-	if (payouts.some(isPayoutLocked)) {
+	if (payouts.some(isPayoutLocked) || (input.paymentRecords ?? 0) > 0) {
 		return `${label} has commission already released or paid. It cannot be rejected.`;
 	}
 	if (!isSuperAdmin && payouts.some((r) => r.status === "approved")) {
@@ -1616,44 +1621,77 @@ export async function rejectCaseCommissionAdmin(opts: {
 	note?: string;
 	isSuperAdmin: boolean;
 }) {
-	const [tx] = await db
-		.select()
-		.from(transactions)
-		.where(eq(transactions.id, opts.transactionId))
-		.limit(1);
-	if (!tx) {
-		throw new TRPCError({ code: "NOT_FOUND", message: "Case not found" });
-	}
-	const label = tx.caseNo ? `Case ${tx.caseNo}` : "This case";
 	const refuse = (message: string): never => {
 		throw new TRPCError({ code: "BAD_REQUEST", message });
 	};
-	const payouts = await db
-		.select()
-		.from(commissionPayouts)
-		.where(eq(commissionPayouts.transactionId, tx.id));
-	const bonus = await db
-		.select({
-			status: leadershipBonusPayments.status,
-			paidAmount: leadershipBonusPayments.paidAmount,
-		})
-		.from(leadershipBonusPayments)
-		.where(eq(leadershipBonusPayments.transactionId, tx.id));
-	const blocked = rejectCaseBlockReason({
-		label,
-		marketType: tx.marketType,
-		status: String(normalizeTransactionStatus(tx.status)),
-		payouts,
-		bonus,
-		isSuperAdmin: opts.isSuperAdmin,
-	});
-	if (blocked) refuse(blocked);
-
 	const note = opts.note?.trim() || null;
 	const now = new Date();
+
+	// Everything is read and changed inside one database transaction, with the
+	// case, its payout rows and its bonus rows locked. A payment saved at the
+	// same moment either finishes first (and the reject is refused) or waits and
+	// then fails because the row is gone. Nothing paid can ever be removed.
 	const result = await db.transaction(async (dbx) => {
-		// Only rows still unpaid are deleted; if a row was paid in the meantime
-		// the counts differ and the whole reject is rolled back.
+		const [tx] = await dbx
+			.select()
+			.from(transactions)
+			.where(eq(transactions.id, opts.transactionId))
+			.limit(1)
+			.for("update");
+		if (!tx) {
+			throw new TRPCError({ code: "NOT_FOUND", message: "Case not found" });
+		}
+		const label = tx.caseNo ? `Case ${tx.caseNo}` : "This case";
+
+		const payouts = await dbx
+			.select()
+			.from(commissionPayouts)
+			.where(eq(commissionPayouts.transactionId, tx.id))
+			.for("update");
+		const bonus = await dbx
+			.select({
+				id: leadershipBonusPayments.id,
+				status: leadershipBonusPayments.status,
+				paidAmount: leadershipBonusPayments.paidAmount,
+			})
+			.from(leadershipBonusPayments)
+			.where(eq(leadershipBonusPayments.transactionId, tx.id))
+			.for("update");
+
+		// Payment records count even when paidAmount still shows 0 (a payment
+		// saved but its total not updated): they must never be deleted.
+		const payoutIds = payouts.map((r) => r.id);
+		const bonusIds = bonus.map((b) => b.id);
+		const [payoutPayments] = payoutIds.length
+			? await dbx
+					.select({ n: sql<number>`count(*)::int` })
+					.from(commissionPayoutPayments)
+					.where(inArray(commissionPayoutPayments.payoutId, payoutIds))
+			: [{ n: 0 }];
+		const [bonusPayments] = bonusIds.length
+			? await dbx
+					.select({ n: sql<number>`count(*)::int` })
+					.from(leadershipBonusPaymentItems)
+					.where(
+						inArray(
+							leadershipBonusPaymentItems.leadershipBonusPaymentId,
+							bonusIds,
+						),
+					)
+			: [{ n: 0 }];
+
+		const blocked = rejectCaseBlockReason({
+			label,
+			marketType: tx.marketType,
+			status: String(normalizeTransactionStatus(tx.status)),
+			payouts,
+			bonus,
+			paymentRecords:
+				Number(payoutPayments?.n ?? 0) + Number(bonusPayments?.n ?? 0),
+			isSuperAdmin: opts.isSuperAdmin,
+		});
+		if (blocked) refuse(blocked);
+
 		const deleted = await dbx
 			.delete(commissionPayouts)
 			.where(
@@ -1673,6 +1711,10 @@ export async function rejectCaseCommissionAdmin(opts: {
 		if (deleted.length !== payouts.length) {
 			refuse(`${label} changed while rejecting. Refresh and try again.`);
 		}
+
+		const unpaidBonus = bonus.filter(
+			(b) => b.status === "pending" || b.status === "approved",
+		);
 		const cancelledBonus = await dbx
 			.update(leadershipBonusPayments)
 			.set({ status: "cancelled", updatedAt: now })
@@ -1680,9 +1722,14 @@ export async function rejectCaseCommissionAdmin(opts: {
 				and(
 					eq(leadershipBonusPayments.transactionId, tx.id),
 					inArray(leadershipBonusPayments.status, ["pending", "approved"]),
+					sql`coalesce(${leadershipBonusPayments.paidAmount}, 0) <= 0.004`,
 				),
 			)
 			.returning({ id: leadershipBonusPayments.id });
+		if (cancelledBonus.length !== unpaidBonus.length) {
+			refuse(`${label} changed while rejecting. Refresh and try again.`);
+		}
+
 		const [updated] = await dbx
 			.update(transactions)
 			.set({
@@ -1693,14 +1740,26 @@ export async function rejectCaseCommissionAdmin(opts: {
 				commissionRejectNote: note,
 				updatedAt: now,
 			})
-			.where(eq(transactions.id, tx.id))
+			.where(
+				and(
+					eq(transactions.id, tx.id),
+					inArray(transactions.status, [
+						...dbStatusesForCanonicalFilter("verified"),
+						...dbStatusesForCanonicalFilter("converted"),
+					]),
+				),
+			)
 			.returning();
+		if (!updated) {
+			refuse(`${label} changed while rejecting. Refresh and try again.`);
+		}
 		return {
 			transaction: updated,
 			removedPayouts: deleted.length,
 			cancelledBonus: cancelledBonus.length,
 		};
 	});
+	const tx = result.transaction;
 
 	try {
 		await addTransactionMessage({

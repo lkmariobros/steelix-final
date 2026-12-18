@@ -335,6 +335,11 @@ function isNavItemActive(
 		return false;
 	}
 
+	// New Project has Sold Units and Rejection tabs: both keep New Project active.
+	if (url === "/admin/transactions/new-project/sold-units") {
+		return pathname.startsWith("/admin/transactions/new-project/");
+	}
+
 	const [path, query] = url.split("?");
 	const pathMatch = pathname === path || pathname.startsWith(`${path}/`);
 	if (!pathMatch) return false;
