@@ -72,6 +72,9 @@ type AdminTxRow = {
 	status: string | null;
 	convertedAt?: Date | string | null;
 	reviewedAt?: Date | string | null;
+	commissionRejectedAt?: Date | string | null;
+	commissionRejectedByName?: string | null;
+	commissionRejectNote?: string | null;
 	commissionAmount: string | null;
 	isCoBroking?: boolean | null;
 	agentName?: string | null;
@@ -185,6 +188,7 @@ export function AdminTransactionSegmentPage({
 			transactionType: config.transactionType,
 			pendingApprovalOnly: config.view === "approval",
 			editRequestsOnly: config.view === "requests",
+			commissionRejectedOnly: config.view === "rejection",
 		}),
 		[config, page, debouncedSearch],
 	);
@@ -192,8 +196,10 @@ export function AdminTransactionSegmentPage({
 	const { data, isLoading } = trpc.transactions.adminList.useQuery(queryInput);
 	const rows = (data?.transactions ?? []) as AdminTxRow[];
 	const total = data?.total ?? 0;
+	const isRejection = config.view === "rejection";
 	const isPrimaryUnits =
-		config.segment === "new-project" && config.view === "units";
+		config.segment === "new-project" &&
+		(config.view === "units" || isRejection);
 	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
 	const handleNewTransaction = () => {
@@ -256,6 +262,28 @@ export function AdminTransactionSegmentPage({
 						<p className="mt-0.5 text-muted-foreground text-sm">
 							{config.description}
 						</p>
+						{config.segment === "new-project" ? (
+							<div className="mt-3 flex gap-1.5">
+								{(
+									[
+										{ key: "sold-units", label: "Sold Units" },
+										{ key: "rejection", label: "Rejection" },
+									] as const
+								).map((tab) => (
+									<Button
+										key={tab.key}
+										asChild
+										size="sm"
+										variant={config.pageKey === tab.key ? "default" : "outline"}
+										className="h-8 rounded-full"
+									>
+										<Link href={`/admin/transactions/new-project/${tab.key}`}>
+											{tab.label}
+										</Link>
+									</Button>
+								))}
+							</div>
+						) : null}
 					</div>
 					<div className="flex flex-wrap items-center gap-2.5">
 						<div className="relative w-full sm:w-64">
@@ -298,7 +326,9 @@ export function AdminTransactionSegmentPage({
 							</div>
 						) : rows.length === 0 ? (
 							<p className="py-14 text-center text-muted-foreground text-sm">
-								No cases match this view.
+								{isRejection
+									? "No rejected cases."
+									: "No cases match this view."}
 							</p>
 						) : (
 							<div className="w-full overflow-x-auto">
@@ -348,6 +378,12 @@ export function AdminTransactionSegmentPage({
 													{paymentMethodColumnLabel(undefined, config.segment)}
 												</TableHead>
 												<TableHead className={thClass}>Agent(s)</TableHead>
+												{isRejection ? (
+													<>
+														<TableHead className={thClass}>Rejected</TableHead>
+														<TableHead className={thClass}>Comment</TableHead>
+													</>
+												) : null}
 												<TableHead className={cn(thClass, "pr-5 text-right")}>
 													Actions
 												</TableHead>
@@ -472,6 +508,23 @@ export function AdminTransactionSegmentPage({
 														<TableCell className={tdClass}>
 															<AgentsCell row={row} />
 														</TableCell>
+														{isRejection ? (
+															<>
+																<TableCell
+																	className={cn(tdClass, "whitespace-nowrap")}
+																>
+																	<p>{formatTransactionDate(row.commissionRejectedAt)}</p>
+																	<p className="text-muted-foreground text-xs">
+																		{row.commissionRejectedByName ?? "—"}
+																	</p>
+																</TableCell>
+																<TableCell className={tdClass}>
+																	<span className="line-clamp-3 max-w-[260px] whitespace-pre-line">
+																		{row.commissionRejectNote?.trim() || "—"}
+																	</span>
+																</TableCell>
+															</>
+														) : null}
 														<TableCell className={cn(tdClass, "pr-5 text-right")}>
 															{adminCanDeleteCase(row.status) ? (
 																<Button

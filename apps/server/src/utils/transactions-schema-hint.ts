@@ -47,6 +47,10 @@ ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS request_item text;
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS request_submitted_at timestamptz;
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS converted_at timestamptz;
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS agent_edit_allowed boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS commission_rejected_at timestamp;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS commission_rejected_by text;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS commission_reject_note text;
 `.trim();
 
 export function isTransactionsSchemaOutdatedError(err: unknown): boolean {

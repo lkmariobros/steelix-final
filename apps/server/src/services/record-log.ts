@@ -13,6 +13,8 @@ export type RecordLogAction =
 	| "leadership_bonus_skipped"
 	| "payouts_recalculated"
 	| "commission_recalculated"
+	| "commission_rejected"
+	| "commission_approval_undone"
 	| "create"
 	| "save_draft"
 	| "update"

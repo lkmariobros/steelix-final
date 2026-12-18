@@ -396,6 +396,10 @@ export const adminRouter = router({
 				if (item === "converted_case") {
 					patch.status = "converted";
 					patch.convertedAt = new Date();
+					// Converted again after a commission rejection: leaves the Rejection list.
+					patch.commissionRejectedAt = null;
+					patch.commissionRejectedBy = null;
+					patch.commissionRejectNote = null;
 				} else if (item === "cancel_case") {
 					patch.status = "cancelled";
 				} else {

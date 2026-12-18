@@ -1,11 +1,16 @@
 export type TransactionSegment = "new-project" | "subsale" | "rental";
-export type TransactionListView = "units" | "approval" | "requests";
+export type TransactionListView =
+	| "units"
+	| "approval"
+	| "requests"
+	| "rejection";
 
 export type SegmentPageKey =
 	| "sold-units"
 	| "units"
 	| "approval"
-	| "requests";
+	| "requests"
+	| "rejection";
 
 export type AdminTransactionSegmentConfig = {
 	segment: TransactionSegment;
@@ -30,6 +35,18 @@ const configs: AdminTransactionSegmentConfig[] = [
 		transactionType: "sale",
 		showNewTransaction: true,
 		breadcrumb: ["Transactions", "New Project"],
+	},
+	{
+		segment: "new-project",
+		view: "rejection",
+		pageKey: "rejection",
+		title: "New Project — Rejection",
+		description:
+			"Cases whose commission finance rejected in Commission Approval. They are back to Verified until converted again.",
+		marketType: "primary",
+		transactionType: "sale",
+		showNewTransaction: false,
+		breadcrumb: ["Transactions", "New Project", "Rejection"],
 	},
 	{
 		segment: "new-project",

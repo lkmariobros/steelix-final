@@ -103,6 +103,13 @@ function updateStatusWithCaseNo(
 	);
 }
 
+/** Fields reset when a case is converted again after finance rejected its commission. */
+const CLEAR_COMMISSION_REJECTION = {
+	commissionRejectedAt: null,
+	commissionRejectedBy: null,
+	commissionRejectNote: null,
+} as const;
+
 async function recordPayoutsIfVerified(
 	updated: typeof transactions.$inferSelect | undefined,
 ) {
@@ -465,6 +472,8 @@ const adminListTransactionsInput = z.object({
 	transactionType: z.enum(["sale", "lease", "rental"]).optional(),
 	pendingApprovalOnly: z.boolean().optional(),
 	editRequestsOnly: z.boolean().optional(),
+	/** New Project > Rejection: Verified cases whose commission finance rejected. */
+	commissionRejectedOnly: z.boolean().optional(),
 	dateFrom: z.coerce.date().optional(),
 	dateTo: z.coerce.date().optional(),
 });
@@ -776,10 +785,11 @@ export const transactionsRouter = router({
 				pricePatch != null && "commissionAmount" in pricePatch;
 			if (pricePatch) Object.assign(processedUpdateData, pricePatch);
 
-			// Admin changes the split or the price on a Verified/Converted New Project case:
+			// Admin changes the split or the price on a Converted New Project case:
 			// update its payouts in place and recalculate the leadership bonus
 			// (Elson, 14 Dec 2026). Refused before saving if it would change commission
-			// already paid/released.
+			// already paid/released. New Project payouts exist only once Converted
+			// (Elson, 17 Dec 2026).
 			const mergedForPayouts = {
 				...current,
 				...processedUpdateData,
@@ -789,9 +799,8 @@ export const transactionsRouter = router({
 			const resyncPayouts =
 				sessionIsAdmin(ctx) &&
 				mergedForPayouts.marketType === "primary" &&
-				["verified", "converted"].includes(
-					String(normalizeTransactionStatus(mergedForPayouts.status)),
-				) &&
+				String(normalizeTransactionStatus(mergedForPayouts.status)) ===
+					"converted" &&
 				(nettPriceChanged ||
 					editChangesPayoutSplit(current, processedUpdateData) ||
 					(await caseHasOnlyDeadPayouts(id)));
@@ -1120,6 +1129,12 @@ export const transactionsRouter = router({
 			if (input.editRequestsOnly) {
 				conditions.push(eq(transactions.pendingEditRequest, true));
 			}
+			if (input.commissionRejectedOnly) {
+				conditions.push(
+					sql`${transactions.commissionRejectedAt} is not null`,
+					inArray(transactions.status, dbStatusesForCanonicalFilter("verified")),
+				);
+			}
 
 			if (input.status) {
 				conditions.push(
@@ -1187,6 +1202,9 @@ export const transactionsRouter = router({
 					submittedAt: transactions.submittedAt,
 					reviewedAt: transactions.reviewedAt,
 					convertedAt: transactions.convertedAt,
+					commissionRejectedAt: transactions.commissionRejectedAt,
+					commissionRejectedBy: transactions.commissionRejectedBy,
+					commissionRejectNote: transactions.commissionRejectNote,
 					createdAt: transactions.createdAt,
 					updatedAt: transactions.updatedAt,
 					agentName: user.name,
@@ -1210,8 +1228,8 @@ export const transactionsRouter = router({
 				.where(whereClause);
 
 			const coAgentIds = [
-				...new Set(
-					rows
+				...new Set([
+					...rows
 						.map((r) => {
 							const co = r.coBrokingData as
 								| { internalAgentId?: string }
@@ -1219,7 +1237,11 @@ export const transactionsRouter = router({
 							return co?.internalAgentId;
 						})
 						.filter((id): id is string => Boolean(id)),
-				),
+					// Admin who rejected the commission (New Project > Rejection).
+					...rows
+						.map((r) => r.commissionRejectedBy)
+						.filter((id): id is string => Boolean(id)),
+				]),
 			];
 
 			const coAgents =
@@ -1269,6 +1291,9 @@ export const transactionsRouter = router({
 						coAgentNickName: coAgent?.nickName ?? null,
 						coAgentCode: coAgent?.agentCode ?? null,
 						coAgentSharePercent: coSplit > 0 ? coSplit : null,
+						commissionRejectedByName: tx.commissionRejectedBy
+							? (coAgentMap.get(tx.commissionRejectedBy)?.name ?? null)
+							: null,
 					};
 				}),
 				total: count,
@@ -1428,6 +1453,10 @@ export const transactionsRouter = router({
 			if (mappedStatus === "converted" && !existing.convertedAt) {
 				patch.convertedAt = new Date();
 			}
+			// Converted again after a commission rejection: it leaves the Rejection list.
+			if (mappedStatus === "converted") {
+				Object.assign(patch, CLEAR_COMMISSION_REJECTION);
+			}
 
 			if (input.allowAgentEdit !== undefined) {
 				patch.agentEditAllowed = input.allowAgentEdit;
@@ -1493,6 +1522,10 @@ export const transactionsRouter = router({
 
 			if (mappedStatus === "converted" && !existing.convertedAt) {
 				patch.convertedAt = new Date();
+			}
+			// Converted again after a commission rejection: it leaves the Rejection list.
+			if (mappedStatus === "converted") {
+				Object.assign(patch, CLEAR_COMMISSION_REJECTION);
 			}
 
 			const [updatedTransaction] = await updateStatusWithCaseNo(

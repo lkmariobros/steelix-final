@@ -53,6 +53,9 @@ export type TransactionDetailRecord = {
 	viewerRole?: "owner" | "co_broker" | null;
 	myCommissionAmount?: number | null;
 	notes?: string | null;
+	/** Finance rejected the commission; cleared when the case is converted again. */
+	commissionRejectedAt?: Date | string | null;
+	commissionRejectNote?: string | null;
 	isCoBroking?: boolean | null;
 	propertyData?: {
 		address?: string;
@@ -385,6 +388,23 @@ export function TransactionDetailView({
 
 	return (
 		<div className="space-y-8">
+			{tx.commissionRejectedAt ? (
+				<div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
+					<p className="font-semibold text-destructive">
+						Commission rejected on {formatTransactionDate(tx.commissionRejectedAt)}
+					</p>
+					<p className="mt-0.5 text-muted-foreground">
+						Finance sent this case back to Verified. Fix it, then convert it
+						again to send the commission back to Approval.
+					</p>
+					{tx.commissionRejectNote?.trim() ? (
+						<p className="mt-2 whitespace-pre-line">
+							<span className="font-medium">Comment:</span>{" "}
+							{tx.commissionRejectNote.trim()}
+						</p>
+					) : null}
+				</div>
+			) : null}
 			<div className="flex flex-wrap items-center gap-2">
 				{tx.caseNo ? (
 					<Badge variant="outline" className="font-mono">

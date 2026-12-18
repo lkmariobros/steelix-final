@@ -296,6 +296,14 @@ export const transactions = pgTable(
 	convertedAt: timestamp("converted_at"),
 	reviewedBy: text("reviewed_by"),
 	reviewNotes: text("review_notes"),
+	/**
+	 * Finance rejected the commission in Commission Approval: the case went back
+	 * to Verified and is listed under New Project → Rejection. Cleared when the
+	 * case is converted again (Elson, 17 Dec 2026).
+	 */
+	commissionRejectedAt: timestamp("commission_rejected_at"),
+	commissionRejectedBy: text("commission_rejected_by"),
+	commissionRejectNote: text("commission_reject_note"),
 
 	createdAt: timestamp("created_at").defaultNow().notNull(),
 	updatedAt: timestamp("updated_at").defaultNow().notNull(),

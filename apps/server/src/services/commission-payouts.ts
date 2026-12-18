@@ -32,6 +32,7 @@ import {
 	cancelUnpaidLeadershipBonus,
 } from "./leadership-bonus";
 import { writeRecordLog } from "./record-log";
+import { addTransactionMessage } from "./transaction-messages";
 import { normalizeTransactionStatus } from "../utils/transaction-status";
 import { db } from "../utils/db";
 
@@ -571,6 +572,8 @@ function payoutRowValues(
 
 /**
  * Creates payout rows when a transaction is Verified or Converted.
+ * New Project: Converted only, so finance sees a case in Commission Approval
+ * once it is converted (Elson, 17 Dec 2026). Subsale/Rental: Verified or Converted.
  * Explodes co-agent + Devots company share rows. Idempotent per transaction.
  */
 export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
@@ -580,6 +583,9 @@ export async function ensurePayoutsForApprovedTransaction(tx: TxRow) {
 		status !== "verified" &&
 		status !== "converted"
 	) {
+		return [];
+	}
+	if (tx.marketType === "primary" && status !== "converted") {
 		return [];
 	}
 	const plan = await buildPayoutPlan(tx);
@@ -1549,6 +1555,300 @@ export async function cancelPayoutAdmin(opts: {
 		);
 	}
 	return deleted;
+}
+
+/**
+ * Why a case's commission cannot be rejected right now, or null when it can.
+ * Pure rules (no database) so they can be unit-tested.
+ */
+export function rejectCaseBlockReason(input: {
+	label: string;
+	marketType: string | null | undefined;
+	/** Canonical case status (normalizeTransactionStatus). */
+	status: string;
+	payouts: Array<
+		Pick<typeof commissionPayouts.$inferSelect, "status" | "paidAmount">
+	>;
+	bonus: Array<{ status: string | null; paidAmount: string | null }>;
+	isSuperAdmin: boolean;
+}): string | null {
+	const { label, payouts, isSuperAdmin } = input;
+	if (input.marketType !== "primary") {
+		return "Only New Project cases go back to Verified. For Subsale or Rental, reject the commission row instead.";
+	}
+	if (input.status !== "converted" && input.status !== "verified") {
+		return `${label} is not converted, so there is no commission to reject.`;
+	}
+	if (input.status !== "converted" && payouts.length === 0) {
+		return `${label} has no commission in Commission Approval.`;
+	}
+	if (payouts.some(isPayoutLocked)) {
+		return `${label} has commission already released or paid. It cannot be rejected.`;
+	}
+	if (!isSuperAdmin && payouts.some((r) => r.status === "approved")) {
+		return `${label} commission is already approved. Only a super admin can reject it now.`;
+	}
+	const bonus = input.bonus.filter((b) => b.status !== "cancelled");
+	if (
+		bonus.some((b) => b.status === "paid" || Number(b.paidAmount ?? 0) > 0.004)
+	) {
+		return `${label} has leadership bonus already paid. It cannot be rejected.`;
+	}
+	if (!isSuperAdmin && bonus.some((b) => b.status === "approved")) {
+		return `${label} leadership bonus is already approved. Only a super admin can reject it now.`;
+	}
+	return null;
+}
+
+/**
+ * Finance rejects a New Project case in Commission Approval (Elson, 17 Dec 2026).
+ * Every payout row and unpaid leadership bonus row of the case is removed, the
+ * case goes back to Verified and is listed under New Project > Rejection.
+ * Converting the case again creates the rows from the latest case data.
+ * Rows already approved: super admin only. Nothing released or paid can be
+ * rejected (what happens when a paid case is cancelled is still open).
+ */
+export async function rejectCaseCommissionAdmin(opts: {
+	transactionId: string;
+	adminId: string;
+	adminName?: string;
+	adminRole?: string;
+	note?: string;
+	isSuperAdmin: boolean;
+}) {
+	const [tx] = await db
+		.select()
+		.from(transactions)
+		.where(eq(transactions.id, opts.transactionId))
+		.limit(1);
+	if (!tx) {
+		throw new TRPCError({ code: "NOT_FOUND", message: "Case not found" });
+	}
+	const label = tx.caseNo ? `Case ${tx.caseNo}` : "This case";
+	const refuse = (message: string): never => {
+		throw new TRPCError({ code: "BAD_REQUEST", message });
+	};
+	const payouts = await db
+		.select()
+		.from(commissionPayouts)
+		.where(eq(commissionPayouts.transactionId, tx.id));
+	const bonus = await db
+		.select({
+			status: leadershipBonusPayments.status,
+			paidAmount: leadershipBonusPayments.paidAmount,
+		})
+		.from(leadershipBonusPayments)
+		.where(eq(leadershipBonusPayments.transactionId, tx.id));
+	const blocked = rejectCaseBlockReason({
+		label,
+		marketType: tx.marketType,
+		status: String(normalizeTransactionStatus(tx.status)),
+		payouts,
+		bonus,
+		isSuperAdmin: opts.isSuperAdmin,
+	});
+	if (blocked) refuse(blocked);
+
+	const note = opts.note?.trim() || null;
+	const now = new Date();
+	const result = await db.transaction(async (dbx) => {
+		// Only rows still unpaid are deleted; if a row was paid in the meantime
+		// the counts differ and the whole reject is rolled back.
+		const deleted = await dbx
+			.delete(commissionPayouts)
+			.where(
+				and(
+					eq(commissionPayouts.transactionId, tx.id),
+					inArray(commissionPayouts.status, [
+						"pending_approval",
+						"approved",
+						"on_hold",
+						"voided",
+						"cancelled",
+					]),
+					sql`coalesce(${commissionPayouts.paidAmount}, 0) <= 0.004`,
+				),
+			)
+			.returning({ id: commissionPayouts.id });
+		if (deleted.length !== payouts.length) {
+			refuse(`${label} changed while rejecting. Refresh and try again.`);
+		}
+		const cancelledBonus = await dbx
+			.update(leadershipBonusPayments)
+			.set({ status: "cancelled", updatedAt: now })
+			.where(
+				and(
+					eq(leadershipBonusPayments.transactionId, tx.id),
+					inArray(leadershipBonusPayments.status, ["pending", "approved"]),
+				),
+			)
+			.returning({ id: leadershipBonusPayments.id });
+		const [updated] = await dbx
+			.update(transactions)
+			.set({
+				status: "verified",
+				convertedAt: null,
+				commissionRejectedAt: now,
+				commissionRejectedBy: opts.adminId,
+				commissionRejectNote: note,
+				updatedAt: now,
+			})
+			.where(eq(transactions.id, tx.id))
+			.returning();
+		return {
+			transaction: updated,
+			removedPayouts: deleted.length,
+			cancelledBonus: cancelledBonus.length,
+		};
+	});
+
+	try {
+		await addTransactionMessage({
+			transactionId: tx.id,
+			authorId: opts.adminId,
+			authorRole: "admin",
+			messageType: "status_note",
+			body: note
+				? `Commission rejected in Commission Approval. The case is back to Verified.\nComment: ${note}`
+				: "Commission rejected in Commission Approval. The case is back to Verified.",
+		});
+	} catch (e) {
+		console.warn(
+			"rejectCaseCommissionAdmin message:",
+			tx.caseNo ?? tx.id,
+			e instanceof Error ? e.message : e,
+		);
+	}
+	void writeRecordLog({
+		category: "transaction",
+		action: "commission_rejected",
+		summary: "Commission rejected in Commission Approval; case back to Verified",
+		actorId: opts.adminId,
+		actorRole: opts.adminRole ?? null,
+		entityType: "transaction",
+		entityId: tx.id,
+		caseNo: tx.caseNo ?? null,
+		detail: `Removed ${result.removedPayouts} payout row(s), cancelled ${result.cancelledBonus} leadership bonus row(s)${note ? `. Comment: ${note}` : ""}`,
+	});
+
+	return result;
+}
+
+/**
+ * Super admin: put an approved (unpaid) commission row back to Pending Approval
+ * (Elson, 17 Dec 2026: super admin keeps every edit function).
+ */
+export async function undoPayoutApprovalAdmin(opts: {
+	id: string;
+	adminId: string;
+	adminName?: string;
+	adminRole?: string;
+}) {
+	const row = await getCommissionPayoutById(opts.id);
+	if (!row) throw new Error("Payout not found");
+	if (row.payout.status !== "approved") {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "Only an approved commission can go back to Pending Approval.",
+		});
+	}
+	if (isPayoutLocked(row.payout)) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "This commission already has a payment. It cannot be undone.",
+		});
+	}
+	const now = new Date();
+	const audit = appendAudit(row.payout.auditLog, {
+		at: now.toISOString(),
+		byUserId: opts.adminId,
+		byName: opts.adminName,
+		action: "approval_undone",
+		notes: "Super admin moved the commission back to Pending Approval",
+	});
+	const [updated] = await db
+		.update(commissionPayouts)
+		.set({
+			status: "pending_approval",
+			payoutApprovedBy: null,
+			payoutApprovedAt: null,
+			auditLog: audit,
+			updatedAt: now,
+		})
+		.where(
+			and(
+				eq(commissionPayouts.id, opts.id),
+				eq(commissionPayouts.status, "approved"),
+				sql`coalesce(${commissionPayouts.paidAmount}, 0) <= 0.004`,
+			),
+		)
+		.returning();
+	if (!updated) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "This commission changed. Refresh and try again.",
+		});
+	}
+	const [caseRow] = await db
+		.select({ caseNo: transactions.caseNo })
+		.from(transactions)
+		.where(eq(transactions.id, updated.transactionId))
+		.limit(1);
+	void writeRecordLog({
+		category: "transaction",
+		action: "commission_approval_undone",
+		summary: "Commission approval undone by super admin",
+		actorId: opts.adminId,
+		actorRole: opts.adminRole ?? null,
+		entityType: "transaction",
+		entityId: updated.transactionId,
+		caseNo: caseRow?.caseNo ?? null,
+		detail: `${updated.shareLabel ?? "Commission"} row back to Pending Approval`,
+	});
+	return updated;
+}
+
+/** Super admin: put an approved (unpaid) leadership bonus row back to Pending. */
+export async function undoLeadershipBonusApprovalAdmin(opts: {
+	paymentId: string;
+	adminId: string;
+	adminRole?: string;
+}) {
+	const [updated] = await db
+		.update(leadershipBonusPayments)
+		.set({ status: "pending", approvedAt: null, updatedAt: new Date() })
+		.where(
+			and(
+				eq(leadershipBonusPayments.id, opts.paymentId),
+				eq(leadershipBonusPayments.status, "approved"),
+				sql`coalesce(${leadershipBonusPayments.paidAmount}, 0) <= 0.004`,
+			),
+		)
+		.returning();
+	if (!updated) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message:
+				"Only an approved leadership bonus with no payment can go back to Pending.",
+		});
+	}
+	const [caseRow] = await db
+		.select({ caseNo: transactions.caseNo })
+		.from(transactions)
+		.where(eq(transactions.id, updated.transactionId))
+		.limit(1);
+	void writeRecordLog({
+		category: "transaction",
+		action: "commission_approval_undone",
+		summary: "Leadership bonus approval undone by super admin",
+		actorId: opts.adminId,
+		actorRole: opts.adminRole ?? null,
+		entityType: "transaction",
+		entityId: updated.transactionId,
+		caseNo: caseRow?.caseNo ?? null,
+		detail: "Leadership bonus row back to Pending",
+	});
+	return updated;
 }
 
 export async function addPayoutPaymentAdmin(opts: {

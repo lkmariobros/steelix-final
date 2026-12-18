@@ -44,6 +44,8 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { useUserRole } from "@/contexts/user-role-context";
 import { MetricCard } from "@/dashboards/admin/widgets/metric-card";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { formatAgentPickerLabel } from "@/lib/agent-display";
@@ -270,12 +272,20 @@ type PaymentTarget =
 	| { kind: "payout"; id: string; outstanding: number; label: string }
 	| { kind: "leadership"; id: string; outstanding: number; label: string };
 
+/** New Project case being rejected back to Verified (whole case, not one row). */
+type RejectCaseTarget = {
+	transactionId: string;
+	caseNo: string | null;
+	alreadyApproved: boolean;
+};
+
 export function FinanceCommissionsPage({
 	mode,
 }: {
 	mode: FinanceCommissionsMode;
 }) {
 	const { data: session } = authClient.useSession();
+	const { isSuperAdmin } = useUserRole();
 	const isApproval = mode === "approval";
 	const pageTitle = isApproval ? "Commissions Approval" : "Commissions Payout";
 	const pageDescription = isApproval
@@ -298,6 +308,10 @@ export function FinanceCommissionsPage({
 	const [paymentAmount, setPaymentAmount] = useState("");
 	const [paymentReceiptUrl, setPaymentReceiptUrl] = useState("");
 	const [paymentNote, setPaymentNote] = useState("");
+	const [rejectTarget, setRejectTarget] = useState<RejectCaseTarget | null>(
+		null,
+	);
+	const [rejectNote, setRejectNote] = useState("");
 
 	const showLeadership = segment === "new_project";
 
@@ -399,6 +413,44 @@ export function FinanceCommissionsPage({
 		},
 		onError: (e) => toast.error(e.message),
 	});
+
+	const rejectCaseMut = trpc.commissionPayouts.adminRejectCase.useMutation({
+		onSuccess: (r) => {
+			const caseNo = r.transaction?.caseNo;
+			toast.success(
+				`${caseNo ? `Case ${caseNo}` : "Case"} rejected and moved back to Verified`,
+			);
+			closeRejectDialog();
+			void refetchAll();
+		},
+		onError: (e) => toast.error(e.message),
+	});
+
+	const undoApprovalMut = trpc.commissionPayouts.superAdminUndoApproval.useMutation(
+		{
+			onSuccess: () => {
+				toast.success("Approval undone. The commission is back in Approval.");
+				void refetchAll();
+			},
+			onError: (e) => toast.error(e.message),
+		},
+	);
+
+	const undoLbApprovalMut =
+		trpc.commissionPayouts.superAdminUndoLeadershipBonusApproval.useMutation({
+			onSuccess: () => {
+				toast.success(
+					"Approval undone. The leadership bonus is back in Approval.",
+				);
+				void refetchAll();
+			},
+			onError: (e) => toast.error(e.message),
+		});
+
+	const closeRejectDialog = () => {
+		setRejectTarget(null);
+		setRejectNote("");
+	};
 
 	const addPaymentMut = trpc.commissionPayouts.adminAddPayment.useMutation({
 		onSuccess: () => {
@@ -785,6 +837,11 @@ export function FinanceCommissionsPage({
 													!isApproval &&
 													(row.status === "approved" || row.status === "paid") &&
 													outstanding > 0;
+												const canUndoLb =
+													!isApproval &&
+													isSuperAdmin &&
+													row.status === "approved" &&
+													(row.paidAmountRm ?? 0) <= 0.004;
 												return (
 													<tr
 														key={row.id}
@@ -888,24 +945,41 @@ export function FinanceCommissionsPage({
 																	</Button>
 																</div>
 															) : canPay ? (
-																<Button
-																	size="sm"
-																	variant="outline"
-																	className="h-8 rounded-full"
-																	onClick={() =>
-																		openPaymentDialog({
-																			kind: "leadership",
-																			id: row.id,
-																			outstanding,
-																			label:
-																				row.caseNo ??
-																				row.uplineName ??
-																				"Leadership bonus",
-																		})
-																	}
-																>
-																	Add payment
-																</Button>
+																<div className="flex flex-wrap gap-1.5">
+																	<Button
+																		size="sm"
+																		variant="outline"
+																		className="h-8 rounded-full"
+																		onClick={() =>
+																			openPaymentDialog({
+																				kind: "leadership",
+																				id: row.id,
+																				outstanding,
+																				label:
+																					row.caseNo ??
+																					row.uplineName ??
+																					"Leadership bonus",
+																			})
+																		}
+																	>
+																		Add payment
+																	</Button>
+																	{canUndoLb ? (
+																		<Button
+																			size="sm"
+																			variant="ghost"
+																			className="h-8 rounded-full"
+																			disabled={undoLbApprovalMut.isPending}
+																			onClick={() =>
+																				undoLbApprovalMut.mutate({
+																					paymentId: row.id,
+																				})
+																			}
+																		>
+																			Undo approval
+																		</Button>
+																	) : null}
+																</div>
 															) : (
 																<span className="text-muted-foreground text-xs">
 																	—
@@ -1107,6 +1181,23 @@ export function FinanceCommissionsPage({
 													(r.status === "approved" ||
 														r.status === "released" ||
 														r.status === "paid");
+												// New Project: Reject sends the whole case back to Verified.
+												const rejectsWholeCase = segment === "new_project";
+												const unpaidApproved =
+													r.status === "approved" &&
+													(r.paidAmountRm ?? 0) <= 0.004;
+												const canUndoApproval =
+													!isApproval && isSuperAdmin && unpaidApproved;
+												const canSuperReject =
+													canUndoApproval && rejectsWholeCase;
+												const openRejectCase = () => {
+													setRejectNote("");
+													setRejectTarget({
+														transactionId: r.transactionId,
+														caseNo: r.caseNo ?? null,
+														alreadyApproved: !isApproval,
+													});
+												};
 												const agentLabel = r.isCompanyShare
 													? r.shareLabel || r.agentName || "Devots"
 													: formatAgentPickerLabel({
@@ -1241,31 +1332,64 @@ export function FinanceCommissionsPage({
 																			size="sm"
 																			variant="outline"
 																			className="h-8 rounded-full"
-																			disabled={cancelMut.isPending}
+																			disabled={
+																				cancelMut.isPending ||
+																				rejectCaseMut.isPending
+																			}
 																			onClick={() =>
-																				cancelMut.mutate({ id: r.id })
+																				rejectsWholeCase
+																					? openRejectCase()
+																					: cancelMut.mutate({ id: r.id })
 																			}
 																		>
 																			Reject
 																		</Button>
 																	) : null}
 																</div>
-															) : canPay ? (
-																<Button
-																	size="sm"
-																	variant="outline"
-																	className="h-8 rounded-full"
-																	onClick={() =>
-																		openPaymentDialog({
-																			kind: "payout",
-																			id: r.id,
-																			outstanding,
-																			label: r.caseNo ?? agentLabel,
-																		})
-																	}
-																>
-																	Add payment
-																</Button>
+															) : canPay || canUndoApproval ? (
+																<div className="flex flex-wrap gap-1.5">
+																	{canPay ? (
+																		<Button
+																			size="sm"
+																			variant="outline"
+																			className="h-8 rounded-full"
+																			onClick={() =>
+																				openPaymentDialog({
+																					kind: "payout",
+																					id: r.id,
+																					outstanding,
+																					label: r.caseNo ?? agentLabel,
+																				})
+																			}
+																		>
+																			Add payment
+																		</Button>
+																	) : null}
+																	{canUndoApproval ? (
+																		<Button
+																			size="sm"
+																			variant="ghost"
+																			className="h-8 rounded-full"
+																			disabled={undoApprovalMut.isPending}
+																			onClick={() =>
+																				undoApprovalMut.mutate({ id: r.id })
+																			}
+																		>
+																			Undo approval
+																		</Button>
+																	) : null}
+																	{canSuperReject ? (
+																		<Button
+																			size="sm"
+																			variant="ghost"
+																			className="h-8 rounded-full text-destructive hover:text-destructive"
+																			disabled={rejectCaseMut.isPending}
+																			onClick={openRejectCase}
+																		>
+																			Reject case
+																		</Button>
+																	) : null}
+																</div>
 															) : r.isCompanyShare && !isApproval ? (
 																<span className="text-muted-foreground text-xs">
 																	No payment
@@ -1319,6 +1443,63 @@ export function FinanceCommissionsPage({
 					</CardContent>
 				</Card>
 			</div>
+
+			<Dialog
+				open={!!rejectTarget}
+				onOpenChange={(open) => {
+					if (!open) closeRejectDialog();
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>
+							Reject {rejectTarget?.caseNo ? `case ${rejectTarget.caseNo}` : "this case"}
+						</DialogTitle>
+					</DialogHeader>
+					<div className="space-y-2 text-muted-foreground text-sm">
+						<p>
+							This rejects the whole case: every commission row and its
+							leadership bonus are removed from{" "}
+							{rejectTarget?.alreadyApproved ? "Commission Payout" : "Commission Approval"}.
+						</p>
+						<p>
+							The case goes back to <strong>Verified</strong> and shows under{" "}
+							<strong>New Project → Rejection</strong>. When it is converted
+							again, the commission comes back to Approval with the latest
+							figures.
+						</p>
+					</div>
+					<div>
+						<Label htmlFor="reject-case-note">Comment (optional)</Label>
+						<Textarea
+							id="reject-case-note"
+							className="mt-1"
+							maxLength={1000}
+							placeholder="e.g. Wrong nett price, missing SPA copy"
+							value={rejectNote}
+							onChange={(e) => setRejectNote(e.target.value)}
+						/>
+					</div>
+					<DialogFooter>
+						<Button variant="outline" onClick={closeRejectDialog}>
+							Cancel
+						</Button>
+						<Button
+							variant="destructive"
+							disabled={!rejectTarget || rejectCaseMut.isPending}
+							onClick={() => {
+								if (!rejectTarget) return;
+								rejectCaseMut.mutate({
+									transactionId: rejectTarget.transactionId,
+									note: rejectNote.trim() || undefined,
+								});
+							}}
+						>
+							Reject case
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 
 			<Dialog
 				open={!!paymentTarget}

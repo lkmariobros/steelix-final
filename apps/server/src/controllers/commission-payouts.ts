@@ -24,15 +24,26 @@ import {
 	listLeadershipBonusPaymentItems,
 	listPayoutPayments,
 	markPaidAdmin,
+	rejectCaseCommissionAdmin,
 	releasePayoutAdmin,
 	setOnHoldAdmin,
 	summarizeAgentPayoutDashboard,
 	summarizePayoutTotalsAdmin,
+	undoLeadershipBonusApprovalAdmin,
+	undoPayoutApprovalAdmin,
 	upsertClaimScheduleAdmin,
 	voidPayoutAdmin,
 } from "../services/commission-payouts";
 import { db } from "../utils/db";
-import { adminProcedure, protectedProcedure, router } from "../utils/trpc";
+import {
+	adminProcedure,
+	protectedProcedure,
+	router,
+	superAdminProcedure,
+} from "../utils/trpc";
+import { getPrimaryRole, hasSuperAdminAccess } from "../utils/user-roles";
+
+type SessionUserRoles = { role?: string | null; roles?: string[] | null };
 
 const payoutStatusZod = z.enum([
 	"pending_approval",
@@ -234,6 +245,57 @@ export const commissionPayoutsRouter = router({
 				reason: input.reason,
 			});
 		}),
+
+	/** Reject a whole New Project case: rows removed, case back to Verified. */
+	adminRejectCase: adminProcedure
+		.input(
+			z.object({
+				transactionId: z.string().uuid(),
+				note: z.string().max(1000).optional(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			const roles = ctx.session.user as SessionUserRoles;
+			const [me] = await db
+				.select({ name: user.name })
+				.from(user)
+				.where(eq(user.id, ctx.session.user.id))
+				.limit(1);
+			return rejectCaseCommissionAdmin({
+				transactionId: input.transactionId,
+				adminId: ctx.session.user.id,
+				adminName: me?.name,
+				adminRole: getPrimaryRole(roles),
+				note: input.note,
+				isSuperAdmin: hasSuperAdminAccess(roles),
+			});
+		}),
+
+	superAdminUndoApproval: superAdminProcedure
+		.input(idInput)
+		.mutation(async ({ ctx, input }) => {
+			const [me] = await db
+				.select({ name: user.name })
+				.from(user)
+				.where(eq(user.id, ctx.session.user.id))
+				.limit(1);
+			return undoPayoutApprovalAdmin({
+				id: input.id,
+				adminId: ctx.session.user.id,
+				adminName: me?.name,
+				adminRole: ctx.userRole,
+			});
+		}),
+
+	superAdminUndoLeadershipBonusApproval: superAdminProcedure
+		.input(z.object({ paymentId: z.string().uuid() }))
+		.mutation(async ({ ctx, input }) =>
+			undoLeadershipBonusApprovalAdmin({
+				paymentId: input.paymentId,
+				adminId: ctx.session.user.id,
+				adminRole: ctx.userRole,
+			}),
+		),
 
 	adminAddPayment: adminProcedure
 		.input(addPayoutPaymentInputSchema)
