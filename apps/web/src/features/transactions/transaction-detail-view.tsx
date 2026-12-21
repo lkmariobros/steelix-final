@@ -338,15 +338,40 @@ export function TransactionDetailView({
 
 	const generateForm = trpc.transactions.generateLetterheadForm.useMutation({
 		onSuccess: (result) => {
-			const blob = new Blob([result.html], { type: "text/html;charset=utf-8" });
-			const url = URL.createObjectURL(blob);
-			window.open(url, "_blank", "noopener,noreferrer");
-			const a = document.createElement("a");
-			a.href = url;
-			a.download = result.fileName;
-			a.click();
-			setTimeout(() => URL.revokeObjectURL(url), 60_000);
-			toast.success("eForm opened — use Print → Save as PDF");
+			// Print the form from a hidden frame so the browser's print box opens
+			// straight away (choose "Save as PDF"). No .html download, no popup.
+			document.getElementById("eform-print-frame")?.remove();
+			const frame = document.createElement("iframe");
+			frame.id = "eform-print-frame";
+			frame.setAttribute("aria-hidden", "true");
+			frame.style.cssText =
+				"position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+			const pdfName = result.fileName.replace(/\.html?$/i, "");
+			const pageTitle = document.title;
+			frame.onload = () => {
+				const win = frame.contentWindow;
+				if (!win) {
+					toast.error("Failed to open the eForm. Please try again.");
+					return;
+				}
+				// Chrome names the PDF after the page title.
+				try {
+					win.document.title = pdfName;
+				} catch {
+					// ignore: the title is only for the PDF file name
+				}
+				document.title = pdfName;
+				const restoreTitle = () => {
+					document.title = pageTitle;
+				};
+				win.addEventListener("afterprint", restoreTitle, { once: true });
+				setTimeout(restoreTitle, 60_000);
+				win.focus();
+				win.print();
+			};
+			frame.srcdoc = result.html;
+			document.body.appendChild(frame);
+			toast.success("eForm ready — choose \"Save as PDF\" in the print box");
 		},
 		onError: (e) => toast.error(e.message || "Failed to generate eForm"),
 	});
