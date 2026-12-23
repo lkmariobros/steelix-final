@@ -193,10 +193,21 @@ export function StepDetails({
 	const netPrice = Math.max(0, (propertyPrice || 0) - (rebateAmount ?? 0));
 
 	const setNettPrice = (price: number, rebate?: number) => {
-		form.setValue(
-			"propertyData.nettPrice",
-			Math.max(0, (price || 0) - (rebate ?? 0)),
-		);
+		const nett = Math.max(0, (price || 0) - (rebate ?? 0));
+		form.setValue("propertyData.nettPrice", nett);
+		// New Project: keep the commission in step with the nett price, not only
+		// when the scheme is picked (Lily, P001042, 23 Dec 2026).
+		const rate = form.getValues("commissionValue") ?? 0;
+		if (
+			form.getValues("marketType") === "primary" &&
+			(form.getValues("commissionType") ?? "percentage") === "percentage" &&
+			rate > 0
+		) {
+			form.setValue(
+				"commissionAmount",
+				Math.round(((nett * rate) / 100) * 100) / 100,
+			);
+		}
 	};
 
 	const { data: schemesForProject } = trpc.commissionSchemes.listByProject.useQuery(

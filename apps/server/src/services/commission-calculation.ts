@@ -228,6 +228,29 @@ function primaryNettPrice(property: PrimaryPriceSource): number {
 	);
 }
 
+/**
+ * New Project case whose commission is not locked yet (no scheme snapshot):
+ * the saved total commission must be nett price × rate. The form used to keep
+ * an old figure after the price or rebate changed (Lily, P001042, 23 Dec 2026).
+ * Returns the amount to save, or null when this rule does not apply.
+ */
+export function unlockedPrimaryCommissionAmount(tx: {
+	marketType?: string | null;
+	commissionType?: string | null;
+	commissionValue?: string | number | null;
+	propertyData?: unknown;
+	commissionSchemeSnapshot?: unknown;
+}): string | null {
+	if (tx.marketType !== "primary") return null;
+	if ((tx.commissionType ?? "percentage") !== "percentage") return null;
+	if (tx.commissionSchemeSnapshot) return null;
+	const rate = Number(tx.commissionValue ?? 0);
+	if (!(rate > 0)) return null;
+	const nett = primaryNettPrice(tx.propertyData as PrimaryPriceSource);
+	if (!(nett > 0)) return null;
+	return (Math.round(((nett * rate) / 100) * 100) / 100).toFixed(2);
+}
+
 /** SPA price shown on the case (falls back to nett when no SPA was keyed). */
 function primarySpaPrice(tx: TxRow, nettPrice: number): number {
 	const property = tx.propertyData as PrimaryPriceSource;

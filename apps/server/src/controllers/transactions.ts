@@ -22,6 +22,7 @@ import {
 import {
 	lockCommissionOnSubmit,
 	recalcPrimaryCommissionAfterPriceEdit,
+	unlockedPrimaryCommissionAmount,
 } from "../services/commission-calculation";
 import {
 	applyPayoutSyncForCaseEdit,
@@ -659,6 +660,9 @@ export const transactionsRouter = router({
 					// Documents are uploaded via documents.upload after create
 					documents: [],
 				};
+				// New Project: total commission is always nett × rate until locked.
+				const primaryAmount = unlockedPrimaryCommissionAmount(newTransaction);
+				if (primaryAmount != null) newTransaction.commissionAmount = primaryAmount;
 
 				const insertDraft = (caseNo?: string) =>
 					db
@@ -784,6 +788,21 @@ export const transactionsRouter = router({
 			const nettPriceChanged =
 				pricePatch != null && "commissionAmount" in pricePatch;
 			if (pricePatch) Object.assign(processedUpdateData, pricePatch);
+			// New Project not locked yet: keep total commission = nett × rate, so an
+			// old figure from the form is never saved (Lily, P001042, 23 Dec 2026).
+			let unlockedAmountFixed = false;
+			if (!nettPriceChanged) {
+				const primaryAmount = unlockedPrimaryCommissionAmount({
+					...current,
+					...processedUpdateData,
+				} as typeof transactions.$inferSelect);
+				if (primaryAmount != null) {
+					unlockedAmountFixed =
+						Math.abs(Number(primaryAmount) - Number(current.commissionAmount ?? 0)) >
+						0.004;
+					processedUpdateData.commissionAmount = primaryAmount;
+				}
+			}
 
 			// Admin changes the split or the price on a Converted New Project case:
 			// update its payouts in place and recalculate the leadership bonus
@@ -862,7 +881,7 @@ export const transactionsRouter = router({
 					}
 				}
 
-				if (nettPriceChanged && updatedTransaction) {
+				if ((nettPriceChanged || unlockedAmountFixed) && updatedTransaction) {
 					const before = Number(current.commissionAmount ?? 0);
 					const after = Number(updatedTransaction.commissionAmount ?? 0);
 					void writeRecordLog({
