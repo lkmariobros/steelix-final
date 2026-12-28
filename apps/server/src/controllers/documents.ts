@@ -10,6 +10,7 @@ import { writeRecordLog } from "../services/record-log";
 import { db } from "../utils/db";
 import { assertSupabaseConfigured, supabaseAdmin } from "../utils/supabase";
 import { getPrimaryRole, hasAdminAccess } from "../utils/user-roles";
+import { isInternalCoBroker } from "../utils/transaction-visibility";
 import { protectedProcedure, router } from "../utils/trpc";
 
 const DOCUMENT_CATEGORIES = [
@@ -75,14 +76,22 @@ function assertAllowedFileType(fileType: string) {
 	}
 }
 
+/**
+ * "read" (list / view / download): admin, case owner or internal co-broke agent.
+ * "write" (upload / delete): admin or case owner only.
+ */
 async function assertCanAccessTransactionDocuments(
 	transactionId: string,
 	userId: string,
 	userRole?: string | null,
 	userRoles?: string[] | null,
+	access: "read" | "write" = "write",
 ) {
 	const [tx] = await db
-		.select({ agentId: transactions.agentId })
+		.select({
+			agentId: transactions.agentId,
+			coBrokingData: transactions.coBrokingData,
+		})
 		.from(transactions)
 		.where(eq(transactions.id, transactionId))
 		.limit(1);
@@ -92,7 +101,9 @@ async function assertCanAccessTransactionDocuments(
 	}
 
 	const isAdmin = hasAdminAccess({ role: userRole, roles: userRoles ?? [] });
-	if (!isAdmin && tx.agentId !== userId) {
+	const coBrokerCanRead =
+		access === "read" && isInternalCoBroker(tx.coBrokingData, userId);
+	if (!isAdmin && tx.agentId !== userId && !coBrokerCanRead) {
 		throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
 	}
 
@@ -456,6 +467,7 @@ export const documentsRouter = router({
 				ctx.session.user.id,
 				sessionUser.role,
 				sessionUser.roles,
+				"read",
 			);
 
 			const rows = await db
@@ -503,6 +515,7 @@ export const documentsRouter = router({
 				ctx.session.user.id,
 				sessionUser.role,
 				sessionUser.roles,
+				"read",
 			);
 
 			if (input.publicUrl.startsWith("data:")) {
@@ -539,6 +552,7 @@ export const documentsRouter = router({
 				ctx.session.user.id,
 				sessionUser.role,
 				sessionUser.roles,
+				"read",
 			);
 
 			const url = await resolveDocumentViewUrl({

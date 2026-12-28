@@ -203,6 +203,7 @@ export function TransactionDetailView({
 	agentNickName,
 	agentCode,
 	allowDocumentUpload = false,
+	allowDocumentDelete = true,
 }: {
 	tx: TransactionDetailRecord;
 	agentName?: string | null;
@@ -211,6 +212,8 @@ export function TransactionDetailView({
 	agentCode?: string | null;
 	/** When true, show upload controls (admin anytime; agent even when case details are locked). */
 	allowDocumentUpload?: boolean;
+	/** False for co-broke agents: they can view/download but not delete. */
+	allowDocumentDelete?: boolean;
 }) {
 	const prop = tx.propertyData;
 	const client = tx.clientData;
@@ -870,6 +873,7 @@ export function TransactionDetailView({
 							transactionId={tx.id}
 							fallbackDocuments={tx.documents}
 							allowUpload={allowDocumentUpload}
+							allowDelete={allowDocumentDelete}
 						/>
 					</div>
 					{tx.notes?.trim() ? (

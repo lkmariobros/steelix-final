@@ -55,6 +55,7 @@ export default function AgentTransactionDetailPage() {
 			(tx as { agentEditAllowed?: boolean }).agentEditAllowed,
 		);
 	const isLocked = tx != null && !canEdit;
+	const isCoBroker = tx?.viewerRole === "co_broker";
 
 	return (
 		<>
@@ -147,7 +148,8 @@ export default function AgentTransactionDetailPage() {
 								<TabsContent value="details" className="mt-4">
 									<TransactionDetailView
 										tx={tx}
-										allowDocumentUpload
+										allowDocumentUpload={!isCoBroker}
+										allowDocumentDelete={!isCoBroker}
 									/>
 								</TabsContent>
 								<TabsContent value="messages" className="mt-4">

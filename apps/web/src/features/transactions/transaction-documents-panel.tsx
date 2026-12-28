@@ -247,12 +247,14 @@ interface TransactionDocumentsPanelProps {
 	transactionId: string;
 	fallbackDocuments?: FallbackDocument[] | null;
 	allowUpload?: boolean;
+	allowDelete?: boolean;
 }
 
 export function TransactionDocumentsPanel({
 	transactionId,
 	fallbackDocuments,
 	allowUpload = false,
+	allowDelete = true,
 }: TransactionDocumentsPanelProps) {
 	const [selectedDoc, setSelectedDoc] = useState<DisplayDocument | null>(null);
 	const [category, setCategory] = useState<DocumentCategory>("other");
@@ -573,20 +575,22 @@ export function TransactionDocumentsPanel({
 									)}
 									Download all
 								</Button>
-								<Button
-									type="button"
-									size="sm"
-									variant="destructive"
-									disabled={busyAction !== null}
-									onClick={() => void handleDelete(selectedDocs)}
-								>
-									{busyAction === "delete" ? (
-										<Loader2 className="mr-1 h-4 w-4 animate-spin" />
-									) : (
-										<Trash2 className="mr-1 h-4 w-4" />
-									)}
-									Delete all
-								</Button>
+								{allowDelete ? (
+									<Button
+										type="button"
+										size="sm"
+										variant="destructive"
+										disabled={busyAction !== null}
+										onClick={() => void handleDelete(selectedDocs)}
+									>
+										{busyAction === "delete" ? (
+											<Loader2 className="mr-1 h-4 w-4 animate-spin" />
+										) : (
+											<Trash2 className="mr-1 h-4 w-4" />
+										)}
+										Delete all
+									</Button>
+								) : null}
 							</div>
 						) : null}
 					</div>
@@ -639,18 +643,20 @@ export function TransactionDocumentsPanel({
 											<Download className="h-4 w-4" />
 											<span className="sr-only">Download</span>
 										</Button>
-										<Button
-											type="button"
-											size="icon"
-											variant="ghost"
-											className="h-8 w-8 text-destructive hover:text-destructive"
-											title="Delete"
-											disabled={busyAction !== null}
-											onClick={() => void handleDelete([doc])}
-										>
-											<Trash2 className="h-4 w-4" />
-											<span className="sr-only">Delete</span>
-										</Button>
+										{allowDelete ? (
+											<Button
+												type="button"
+												size="icon"
+												variant="ghost"
+												className="h-8 w-8 text-destructive hover:text-destructive"
+												title="Delete"
+												disabled={busyAction !== null}
+												onClick={() => void handleDelete([doc])}
+											>
+												<Trash2 className="h-4 w-4" />
+												<span className="sr-only">Delete</span>
+											</Button>
+										) : null}
 									</div>
 								</li>
 							);
