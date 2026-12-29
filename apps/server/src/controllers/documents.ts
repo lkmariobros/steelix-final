@@ -77,15 +77,14 @@ function assertAllowedFileType(fileType: string) {
 }
 
 /**
- * "read" (list / view / download): admin, case owner or internal co-broke agent.
- * "write" (upload / delete): admin or case owner only.
+ * Admin, case owner or internal co-broke agent may list / view / download / upload.
+ * Delete adds its own check: admin, case owner or the file's uploader only.
  */
 async function assertCanAccessTransactionDocuments(
 	transactionId: string,
 	userId: string,
 	userRole?: string | null,
 	userRoles?: string[] | null,
-	access: "read" | "write" = "write",
 ) {
 	const [tx] = await db
 		.select({
@@ -101,9 +100,11 @@ async function assertCanAccessTransactionDocuments(
 	}
 
 	const isAdmin = hasAdminAccess({ role: userRole, roles: userRoles ?? [] });
-	const coBrokerCanRead =
-		access === "read" && isInternalCoBroker(tx.coBrokingData, userId);
-	if (!isAdmin && tx.agentId !== userId && !coBrokerCanRead) {
+	if (
+		!isAdmin &&
+		tx.agentId !== userId &&
+		!isInternalCoBroker(tx.coBrokingData, userId)
+	) {
 		throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
 	}
 
@@ -387,6 +388,11 @@ export const documentsRouter = router({
 				sessionUser.roles,
 			);
 
+			// Signed uploads always land under the uploader's own folder.
+			if (inputStoragePath && !inputStoragePath.startsWith(`${userId}/`)) {
+				throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
+			}
+
 			if (!supabaseAdmin) {
 				throw new TRPCError({
 					code: "INTERNAL_SERVER_ERROR",
@@ -462,13 +468,17 @@ export const documentsRouter = router({
 				role?: string;
 				roles?: string[];
 			};
-			await assertCanAccessTransactionDocuments(
+			const userId = ctx.session.user.id;
+			const tx = await assertCanAccessTransactionDocuments(
 				input.transactionId,
-				ctx.session.user.id,
+				userId,
 				sessionUser.role,
 				sessionUser.roles,
-				"read",
 			);
+			const isAdmin = hasAdminAccess({
+				role: sessionUser.role,
+				roles: sessionUser.roles,
+			});
 
 			const rows = await db
 				.select()
@@ -483,15 +493,20 @@ export const documentsRouter = router({
 						publicUrl: doc.publicUrl,
 						fileType: doc.fileType,
 					});
-					return mapDocumentRow({
-						id: doc.id,
-						fileName: doc.fileName,
-						fileType: doc.fileType,
-						fileSize: doc.fileSize,
-						documentCategory: doc.documentCategory,
-						uploadedAt: doc.uploadedAt,
-						url,
-					});
+					return {
+						...mapDocumentRow({
+							id: doc.id,
+							fileName: doc.fileName,
+							fileType: doc.fileType,
+							fileSize: doc.fileSize,
+							documentCategory: doc.documentCategory,
+							uploadedAt: doc.uploadedAt,
+							url,
+						}),
+						// Same rule as the delete procedure.
+						canDelete:
+							isAdmin || tx.agentId === userId || doc.userId === userId,
+					};
 				}),
 			);
 
@@ -515,7 +530,6 @@ export const documentsRouter = router({
 				ctx.session.user.id,
 				sessionUser.role,
 				sessionUser.roles,
-				"read",
 			);
 
 			if (input.publicUrl.startsWith("data:")) {
@@ -552,7 +566,6 @@ export const documentsRouter = router({
 				ctx.session.user.id,
 				sessionUser.role,
 				sessionUser.roles,
-				"read",
 			);
 
 			const url = await resolveDocumentViewUrl({

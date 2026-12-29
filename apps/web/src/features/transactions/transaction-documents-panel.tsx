@@ -48,6 +48,8 @@ type DisplayDocument = {
 	documentCategory: string;
 	uploadedAt: string;
 	needsLegacyResolve: boolean;
+	/** From the server: admin, case owner or this file's uploader. */
+	canDelete: boolean;
 };
 
 const UPLOAD_CATEGORIES: { value: DocumentCategory; label: string }[] = [
@@ -247,14 +249,12 @@ interface TransactionDocumentsPanelProps {
 	transactionId: string;
 	fallbackDocuments?: FallbackDocument[] | null;
 	allowUpload?: boolean;
-	allowDelete?: boolean;
 }
 
 export function TransactionDocumentsPanel({
 	transactionId,
 	fallbackDocuments,
 	allowUpload = false,
-	allowDelete = true,
 }: TransactionDocumentsPanelProps) {
 	const [selectedDoc, setSelectedDoc] = useState<DisplayDocument | null>(null);
 	const [category, setCategory] = useState<DocumentCategory>("other");
@@ -287,6 +287,7 @@ export function TransactionDocumentsPanel({
 			documentCategory: d.documentCategory,
 			uploadedAt: d.uploadedAt,
 			needsLegacyResolve: false,
+			canDelete: d.canDelete,
 		}));
 
 		const seen = new Set(apiDocs.map((d) => d.id));
@@ -303,6 +304,7 @@ export function TransactionDocumentsPanel({
 				documentCategory: doc.category ?? "other",
 				uploadedAt: doc.uploadedAt ?? new Date().toISOString(),
 				needsLegacyResolve: true,
+				canDelete: false,
 			});
 		}
 
@@ -312,6 +314,7 @@ export function TransactionDocumentsPanel({
 	}, [apiDocs, fallbackDocuments, deletedIds]);
 
 	const selectedDocs = documents.filter((d) => selectedIds.has(d.id));
+	const selectedDeletable = selectedDocs.some((d) => d.canDelete);
 	const allSelected =
 		documents.length > 0 && documents.every((d) => selectedIds.has(d.id));
 
@@ -389,7 +392,7 @@ export function TransactionDocumentsPanel({
 
 	const handleDelete = async (docs: DisplayDocument[]) => {
 		const deletable = docs.filter(
-			(d) => UUID_RE.test(d.id) && !d.needsLegacyResolve,
+			(d) => UUID_RE.test(d.id) && !d.needsLegacyResolve && d.canDelete,
 		);
 		if (deletable.length === 0) {
 			toast.error("These documents cannot be deleted");
@@ -432,7 +435,7 @@ export function TransactionDocumentsPanel({
 			void utils.transactions.invalidate();
 		}
 		if (skipped > 0) {
-			toast.message(`${skipped} legacy file(s) skipped (cannot be deleted)`);
+			toast.message(`${skipped} file(s) skipped (you cannot delete these)`);
 		}
 	};
 
@@ -575,7 +578,7 @@ export function TransactionDocumentsPanel({
 									)}
 									Download all
 								</Button>
-								{allowDelete ? (
+								{selectedDeletable ? (
 									<Button
 										type="button"
 										size="sm"
@@ -643,7 +646,7 @@ export function TransactionDocumentsPanel({
 											<Download className="h-4 w-4" />
 											<span className="sr-only">Download</span>
 										</Button>
-										{allowDelete ? (
+										{doc.canDelete ? (
 											<Button
 												type="button"
 												size="icon"
